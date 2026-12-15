@@ -128,7 +128,7 @@ export class WasmTurnManager {
       if (!engineBridge.isCellOccupied(col, row)) return null;
       const camp = engineBridge.getCellCamp(col, row);
       return { id: 'board-cell', pieceType: PieceType.PAWN, position: { col, row },
-               alive: true, active: true, camp: camp === 1 ? TsCamp.PLAYER : TsCamp.ENEMY,
+               alive: true, active: true, camp: camp === Camp.PLAYER ? TsCamp.PLAYER : TsCamp.ENEMY,
                isCity: false, isStatue: false,
                skill: { name: '', getAttackRange: () => [] } } as PieceObj;
     },
@@ -367,13 +367,8 @@ export class WasmTurnManager {
     this.provisionsBonus = pv.bonus;
   }
 
-  // C++ Camp enum: NONE=0, PLAYER=1, ENEMY=2
-  // TS Camp enum: PLAYER=0, ENEMY=1 (different from C++!)
-  // Must send C++'s PLAYER value (1) to get correct forward direction for pawn/general.
-  private static readonly CAMP_PLAYER = 1;
-
   private makeGetRange(pieceType: WasmPiece): (pos: Point) => Point[] {
-    return (pos: Point) => engineBridge.getSkillRange(pieceType, pos.col, pos.row, WasmTurnManager.CAMP_PLAYER);
+    return (pos: Point) => engineBridge.getSkillRange(pieceType, pos.col, pos.row, Camp.PLAYER);
   }
 
   // ─── Game actions ──────────────────────────────────────────────────
@@ -397,6 +392,10 @@ export class WasmTurnManager {
 
   getValidPlacements(): Point[] {
     if (this.phase !== GamePhase.PLACE_PIECE || this.selectedHandIndex < 0) return [];
+    if (engineBridge.formationPar) {
+      const piece = this.hand[this.selectedHandIndex];
+      return piece ? engineBridge.formationPositions(TS_PIECE_TO_WASM[piece.pieceType] ?? WasmPiece.NONE) : [];
+    }
     return engineBridge.getValidPlacements();
   }
 
@@ -507,7 +506,7 @@ export class WasmTurnManager {
           }
         } else {
           const enemy = this._enemies.find(e =>
-            e.position?.col === td.col && e.position?.row === td.row);
+            e.alive && e.position?.col === td.col && e.position?.row === td.row);
           if (enemy) {
             t.eid = enemy.id;
             enemy.alive = false;
@@ -524,6 +523,16 @@ export class WasmTurnManager {
         origin: { col: sd.col, row: sd.row },
         targets,
       });
+    }
+
+    // Merge shield contacts only after reading all engine indices. Never add them to kills.
+    for (const { before, origin, target } of engineBridge.getResisted().reverse()) {
+      const index = this.placed.findIndex(p => p.position?.col === origin.col && p.position.row === origin.row);
+      if (index < 0) continue;
+      if (steps[before]?.playerPieceIndex !== index) {
+        steps.splice(before, 0, { playerPieceIndex: index, origin, targets: [] });
+      }
+      (steps[before].resisted ??= []).push(target);
     }
 
     // ★5 连杀统计已由引擎维护（syncState 同步），此处不再本地计算

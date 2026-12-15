@@ -23,6 +23,7 @@ export class CharacterShatterPool {
   }
 
   async init(renderer: Renderer): Promise<void> {
+    if (this.ready) return;
     // Build texture map from preloaded piece icons (guaranteed ready by caller)
     const textureMap = new Map<string, Texture>();
     const types = Object.values(PieceType) as PieceType[];
@@ -39,7 +40,7 @@ export class CharacterShatterPool {
     for (const [key, data] of this.dataMap.entries()) {
       const strokes = data.strokes.map(s => ({
         texture: new Texture({
-          source: data.fullTexture.source,
+          source: (data.mask ?? data.fullTexture).source,
           frame: s.frame.clone(),
         }),
         centroid: { ...s.centroid },
@@ -60,6 +61,12 @@ export class CharacterShatterPool {
   getStrokes(key: string): StrokeSpriteData[] | null {
     return this.strokeTextureMap.get(key) ?? null;
   }
+
+  getHalves(key:string,axis:number) {
+    return this.dataMap.get(key)?.halves?.slice(axis*2,axis*2+2);
+  }
+
+  getMask(key: string): Texture | undefined { return this.dataMap.get(key)?.mask; }
 
   /** Get full texture for a piece icon key. */
   getFullTexture(key: string): Texture | null {

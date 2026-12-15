@@ -9,7 +9,7 @@ import { DailyController, getTodayDateStr } from './DailyController';
 import { FtueController } from './FtueController';
 import { formatBuildLabel } from '../../utils/buildInfo';
 import { SEAL_TIERS, getCurrentSealTier, getAuthoritativeStar3Wins } from '../sealDefs';
-import { getFormationName } from '../../config/levelMeta';
+import { CAMPAIGN_LEVEL_COUNT, getFormationName } from '../../config/levelMeta';
 import { engineBridge } from '../../wasm/EngineBridge';
 import type { DomUIContext } from '../DomUIContext';
 
@@ -116,7 +116,7 @@ export class StartMenuController {
               <div class="hero-btn-content">
                 <span class="hero-btn-icon">⚔️</span>
                 <div class="hero-btn-text-group">
-                  <span class="hero-btn-title">${t('start.btnNewGame')}</span>
+                  <span class="hero-btn-title">${t(targetLevel > CAMPAIGN_LEVEL_COUNT ? 'formation.endless' : 'start.btnNewGame')}</span>
                   <span class="hero-btn-badge">${hasCheckpoint ? t('start.btnContinue', { level: String(targetLevel) }) : t('start.btnChallengeLevel', { level: String(currentChallenge) })}</span>
                 </div>
               </div>
@@ -217,7 +217,7 @@ export class StartMenuController {
     };
 
     document.getElementById('btn-new-game')!.addEventListener('click', () => {
-      onStart(debug(), targetLevel, true);
+      onStart(debug(), targetLevel, targetLevel <= CAMPAIGN_LEVEL_COUNT);
     });
     document.getElementById('btn-daily-challenge')?.addEventListener('click', () => {
       this.ctx.host.onDailyChallenge?.();
@@ -249,7 +249,7 @@ export class StartMenuController {
 
   private showLevelSelect(onStart: (debugMode: boolean, startLevel: number, isCampaign?: boolean) => void): void {
     const maxLevel = Math.max(SaveManager.getMaxLevel(), 1);
-    const totalLevels = Math.min(maxLevel + 9, 60);
+    const totalLevels = Math.min(maxLevel + 9, CAMPAIGN_LEVEL_COUNT);
     const allStars = SaveManager.getAllLevelStars();
     const cols = 6;
     const rows = Math.ceil(totalLevels / cols);

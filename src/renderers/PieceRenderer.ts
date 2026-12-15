@@ -305,6 +305,7 @@ export class PieceRenderer {
     const isCity = !!(unit as any).isCity;
     const isStatue = !!(unit as any).isStatue;
     const wrapper = new Container();
+    wrapper.label = isCity ? 'city' : isStatue ? 'statue' : unit.pieceType;
     const pos = logicalToScreen(unit.position.col, unit.position.row);
 
     if (isCity || isStatue) {
@@ -326,7 +327,9 @@ export class PieceRenderer {
 
       // 敌将护盾光环：有御前护卫存活时显示青色护盾外圈
       if (!isPlayer && (unit as any).isShielded) {
-        gfx.circle(0, 0, r + 6)
+        const shield = wrapper.addChild(new Graphics());
+        shield.label = 'shield';
+        shield.circle(0, 0, r + 6)
           .fill({ color: 0x00e5ff, alpha: 0.14 })
           .stroke({ width: 2.5, color: 0x00e5ff, alpha: 0.9 });
       }
@@ -360,6 +363,7 @@ export class PieceRenderer {
         } else {
           sprite.scale.set((r * 2 - 3) / 64);
         }
+        sprite.label = 'glyph';
         sprite.alpha = unit.active ? 1 : 0.5;
         wrapper.addChild(sprite);
       } else {
@@ -373,6 +377,7 @@ export class PieceRenderer {
           },
         });
         fallback.anchor.set(0.5);
+        fallback.label = 'glyph';
         fallback.alpha = unit.active ? 1 : 0.5;
         wrapper.addChild(fallback);
       }
@@ -387,6 +392,7 @@ export class PieceRenderer {
         badge.addChild(bg, txt);
         badge.x = r * 0.68;
         badge.y = -r * 0.68;
+        badge.label = 'shield-badge';
         wrapper.addChild(badge);
       } else if (!isPlayer && (unit as any).isRoyalGuard) {
         const guardBadge = new Container();
@@ -400,6 +406,7 @@ export class PieceRenderer {
         guardBadge.addChild(bg, txt);
         guardBadge.x = r * 0.65;
         guardBadge.y = r * 0.65;
+        guardBadge.label = 'guard';
         wrapper.addChild(guardBadge);
       }
     }

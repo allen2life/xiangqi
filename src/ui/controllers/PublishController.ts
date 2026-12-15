@@ -9,7 +9,7 @@ import { SaveManager } from '../../core/SaveManager';
 import { engineBridge } from '../../wasm/EngineBridge';
 import { publishRank } from '../../cloud/api';
 import { createGameRecordData } from '../../core/gameRecord';
-import { createPublishBindingFields, createLocalRecordBinding, RECORD_PROTOCOL_VERSION, type RecordPublicationState } from '../../core/runBinding';
+import { createPublishBindingFields, createLocalRecordBinding, RECORD_PROTOCOL_VERSION, RECORD_RULESET_ID, type RecordPublicationState } from '../../core/runBinding';
 import { showToast } from '../utils/domHelpers';
 import { readLocalInventory, applyAuthoritativeInventory, projectInventoryWithSessionSouls } from '../utils/inventory';
 import type { DomUIContext } from '../DomUIContext';
@@ -237,9 +237,28 @@ export class PublishController {
     const confirmBtn = overlay.querySelector('#btn-pub-confirm') as HTMLButtonElement;
     let operationKey: string | undefined;
     try {
+      const gameState: RecordPublicationState = (SaveManager.loadGameState() ?? SaveManager.loadTurnSnapshot() ?? {}) as RecordPublicationState;
+      if (
+        gameState.recordPublishError === 'err.ruleset_outdated' ||
+        (gameState.recordBinding && gameState.recordBinding.rulesetId !== RECORD_RULESET_ID)
+      ) {
+        showToast(t('err.ruleset_outdated'), 3);
+        return;
+      }
+      try {
+        const rawRecord = engineBridge.exportRecord();
+        const engineHash = engineBridge.getRulesetHashHex();
+        if (rawRecord.length >= 64 && engineHash.length === 64) {
+          const recordHash = Array.from(rawRecord.subarray(32, 64), b => b.toString(16).padStart(2, '0')).join('');
+          if (recordHash !== engineHash) {
+            showToast(t('err.ruleset_outdated'), 3);
+            return;
+          }
+        }
+      } catch { /* export failure handled by createGameRecordData below */ }
+
       let bindingFields: { runNonce: string; recordProtocolVersion: 4; levelId: number; rulesetId: string };
       try {
-        const gameState: RecordPublicationState = (SaveManager.loadGameState() ?? SaveManager.loadTurnSnapshot() ?? {}) as RecordPublicationState;
         if (gameState.recordBinding && !gameState.recordPublishError) {
           bindingFields = createPublishBindingFields(gameState, hash, d.level);
         } else {

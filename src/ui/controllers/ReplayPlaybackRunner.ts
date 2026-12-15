@@ -6,6 +6,7 @@ export interface ReplayPlaybackHost {
   onUndo: () => void;
   onSkip: () => void;
   onConfirm: () => void;
+  onSpeed?: (speed:number) => void;
   onUseItem: (code: number) => void;
   onComplete: () => void;
   onClose: () => void;
@@ -55,11 +56,13 @@ export class ReplayPlaybackRunner {
     this.actionIndex = 0;
     this.isPlaying = false;
     this.speed = 1;
+    this.host.onSpeed?.(1);
     this.showControls();
     this.play();
   }
 
   step(): void {
+    if (this.host.isAnimating()) return;
     if (!this.record || this.actionIndex >= this.record.actions.length) {
       this.pause();
       this.host.showToast(t('replay.done'), 3);
@@ -126,6 +129,7 @@ export class ReplayPlaybackRunner {
 
   setSpeed(speed: number): void {
     this.speed = speed;
+    this.host.onSpeed?.(speed);
     this.updateControls();
   }
 

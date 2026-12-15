@@ -3,6 +3,7 @@
  * Controller — receives DomUIContext, does NOT import DomUI class.
  */
 
+import { CAMPAIGN_LEVEL_COUNT } from '../../config/levelMeta';
 import { t } from '../../i18n';
 import { BONUS_NAMES } from '../utils/inventory';
 import { SEAL_TIERS } from '../sealDefs';
@@ -112,6 +113,11 @@ export class SettlementController {
     const STAR_CONDS = [t('star.cond1'), t('star.cond2'), t('star.cond3')];
     const fullStars = data.totalStars === 3;
     // Each cell pops in with its star; stagger 180ms per star, starting after card entrance
+    if (engineBridge.formationPar) {
+      STAR_NAMES[1] = t('formation.double');
+      STAR_CONDS[1] = t('formation.doubleGoal');
+      STAR_CONDS[2] = t('formation.par', { n: engineBridge.formationPar });
+    }
     const starConditions = data.stars.map((s, i) => {
       const delay = (0.3 + i * 0.18).toFixed(2);
       return `<div class="star-cond-cell ${s ? 'achieved' : 'missed'}" data-star-index="${i}" style="animation-delay:${delay}s" title="${STAR_NAMES[i]} · ${STAR_CONDS[i]}">
@@ -153,7 +159,7 @@ export class SettlementController {
                  <button class="victory-btn-text next" id="btn-daily-copy">${t('daily.copyBtn')}</button>
                  <button class="victory-btn-icon menu" id="btn-menu" title="${t('btn.menu')}">⌂</button>`
               : `<button class="victory-btn-icon retry" id="btn-retry" title="${t('btn.retry')}">↻</button>
-                 <button class="victory-btn-text next" id="btn-next">${t('btn.nextLevel')}</button>
+                 <button class="victory-btn-text next" id="btn-next">${t(engineBridge.formationPar && data.level === CAMPAIGN_LEVEL_COUNT ? 'formation.endless' : 'btn.nextLevel')}</button>
                  <button class="victory-btn-icon menu" id="btn-menu" title="${t('btn.menu')}">⌂</button>`
           }
         </div>
@@ -302,10 +308,14 @@ export class SettlementController {
   private showStarDetail(index: number, data: SettlementData): void {
     document.getElementById('star-detail-overlay')?.remove();
     const achieved = data.stars[index] ?? false;
-    const name = t(`star.name${index + 1}`);
-    const cond = t(`star.cond${index + 1}`);
+    const name = index === 1 && engineBridge.formationPar ? t("formation.double") : t(`star.name${index + 1}`);
+    let cond = t(`star.cond${index + 1}`);
     let valueRow = '';
-    if (index === 1) {
+    if (engineBridge.formationPar && index > 0) {
+      cond = index === 1 ? t('formation.doubleGoal') : t('formation.par', { n: engineBridge.formationPar });
+      valueRow = index === 1 ? t('star.curKills', { cur: data.maxKillsPerStep, need: 2 })
+        : t('star.curTurns', { cur: data.turnCount, max: engineBridge.formationPar });
+    } else if (index === 1) {
       valueRow = `<div class="star-detail-value">${t('star.curRestraint', { wagon: data.wagonCount, ally: data.allyLostPenalty })}</div>`;
     } else if (index === 2) {
       // 与引擎 finalize_result 口径一致：≤6回合 / ≥2战术奖励 / 单步≥4杀任一达成

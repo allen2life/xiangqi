@@ -438,6 +438,29 @@ export class SaveManager {
     } catch { return false; }
   }
 
+  static readonly ARCHIVED_CHECKPOINT_KEY = 'xiangqi-blast-checkpoint-archived';
+
+  static archiveIncompatibleGameState(): boolean {
+    try {
+      const checkpoint = localStorage.getItem(CHECKPOINT_KEY) ?? localStorage.getItem(OLD_GAME_STATE_KEY);
+      const turnSnapshot = localStorage.getItem(this.TURN_SNAPSHOT_KEY);
+      const previousTurnSnapshot = localStorage.getItem(this.PREVIOUS_TURN_SNAPSHOT_KEY);
+      if (checkpoint !== null || turnSnapshot !== null || previousTurnSnapshot !== null) {
+        localStorage.setItem(this.ARCHIVED_CHECKPOINT_KEY, JSON.stringify({
+          archivedAt: Date.now(),
+          checkpoint,
+          turnSnapshot,
+          previousTurnSnapshot,
+        }));
+      }
+      this.clearGameState();
+      return checkpoint !== null || turnSnapshot !== null || previousTurnSnapshot !== null;
+    } catch {
+      this.clearGameState();
+      return false;
+    }
+  }
+
   static clearGameState(): void {
     try { localStorage.removeItem(CHECKPOINT_KEY); } catch { /* ignore */ }
     try { localStorage.removeItem(OLD_GAME_STATE_KEY); } catch { /* ignore */ }

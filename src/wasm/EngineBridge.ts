@@ -152,7 +152,44 @@ export class EngineBridge {
 
   // ── Board ────────────────────────────────────────────────────────
 
+  formationPar = 0;
+  turnLimit = 0;
+
+  formationPositions(type: PieceType): Point[] {
+    const count = this.m.ccall('engine_formation_positions', 'number',
+      ['number', 'number', 'number'], [type, this.buf!, BUF_SIZE]) as number;
+    const offset = this.buf! / INT32;
+    return Array.from(this.m.HEAP32.subarray(offset, offset + count),
+      v => ({ col: v & 15, row: v >> 4 }));
+  }
+
+  formationPreview(type: PieceType, col: number, row: number) {
+    const visual = '_engine_visual_preview' in this.m;
+    const count = this.m.ccall(visual ? 'engine_visual_preview' : 'engine_formation_preview', 'number',
+      ['number', 'number', 'number', 'number', 'number'], [type, col, row, this.buf!, BUF_SIZE]) as number;
+    const offset = this.buf! / INT32;
+    return Array.from(this.m.HEAP32.subarray(offset, offset + Math.max(0, count)),
+      v => ({ col: v & 15, row: (v >> 4) & 15, step: (v >> 8) & 255,
+        origin: visual ? { col: (v >> 16) & 15, row: (v >> 20) & 15 } : undefined,
+        meeting: !!(v & (1 << 24)) }));
+  }
+
+  getResisted() {
+    const hits: { before: number; origin: Point; target: Point }[] = [];
+    if (!('_engine_resisted' in this.m)) return hits;
+    const count = this.m.ccall('engine_resisted', 'number', ['number', 'number'], [this.buf!, BUF_SIZE]) as number;
+    const start = this.buf! / INT32;
+    const data = this.m.HEAP32;
+    for (let i = start; i + 4 < start + count; i += 5) {
+      hits.push({ before: data[i], origin: { col: data[i+1], row: data[i+2] },
+        target: { col: data[i+3], row: data[i+4] } });
+    }
+    return hits;
+  }
+
   private readBoardSize(): void {
+    this.formationPar = this.m.ccall('engine_formation_par', 'number', [], []) as number;
+    this.turnLimit = this.m.ccall('engine_turn_limit', 'number', [], []) as number;
     const heap = this.m.HEAP32;
     const ptr = this.buf!;
     this.m.ccall('engine_get_board_size', null, ['number', 'number'], [ptr, ptr + 4]);
@@ -577,6 +614,13 @@ export class EngineBridge {
 
   getEngineVersion(): string {
     return this.m.ccall('engine_version', 'string', [], []) as string;
+  }
+
+  getRulesetHashHex(): string {
+    const ptr = this.buf!;
+    const len = this.m.ccall('engine_get_ruleset_hash', 'number', ['number', 'number'], [ptr, 64]) as number;
+    if (len <= 0) return '';
+    return Array.from(this.m.HEAPU8.subarray(ptr, ptr + len), b => b.toString(16).padStart(2, '0')).join('');
   }
 
   getItemSoulCost(itemId: string): number {

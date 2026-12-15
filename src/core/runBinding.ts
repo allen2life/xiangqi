@@ -1,6 +1,6 @@
 import { AppError } from '../i18n/AppError';
 
-export const RECORD_RULESET_ID = 'xiangqiblast-v10-casual5m' as const;
+export const RECORD_RULESET_ID = 'xiangqiblast-v11-formation' as const;
 export const RECORD_PROTOCOL_VERSION = 4 as const;
 
 export interface RunStartData {
@@ -55,7 +55,10 @@ export function validateRecordBinding(
     throw new AppError('err.binding_identity_mismatch');
   }
   if (!/^[0-9a-f]{64}$/i.test(binding.runNonce)) throw new AppError('err.binding_nonce_invalid');
-  if (binding.levelId !== expectedLevelId || binding.rulesetId !== RECORD_RULESET_ID) {
+  if (binding.rulesetId !== RECORD_RULESET_ID) {
+    throw new AppError('err.ruleset_outdated');
+  }
+  if (binding.levelId !== expectedLevelId) {
     throw new AppError('err.binding_level_mismatch');
   }
   if (!Number.isSafeInteger(binding.issuedAt) || !Number.isSafeInteger(binding.expiresAt) ||

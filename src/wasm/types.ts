@@ -42,8 +42,9 @@ export enum GameResult {
 }
 
 export enum Camp {
-  PLAYER = 0,
-  ENEMY = 1,
+  NONE = 0,
+  PLAYER = 1,
+  ENEMY = 2,
 }
 
 export enum GameMode {

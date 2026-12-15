@@ -7,8 +7,99 @@ type StrokeData = {
 
 export type CharacterData = {
   fullTexture: Texture;
+  mask?: Texture;
+  halves?: Texture[];
   strokes: StrokeData[];
 };
+
+// Centre lines traced in the 64×64 icon coordinate system. At intersections
+// each source pixel belongs to exactly one stroke. Alpha comes from the PNG.
+type Lines = number[][];
+const car = [[15,18,49,16],[19,22,22,39],[23,25,44,23,41,36],[25,31,42,30],[25,36,41,36],[12,43,52,42],[32,11,31,52]];
+const horse = [[19,15,21,36],[19,15,47,13],[25,22,45,20],[25,28,45,26],[34,17,33,34],[21,35,49,33,45,49,36,47],
+  [19,38,14,47],[25,39,26,47],[32,38,34,45],[38,37,41,42]];
+const pawn = [[42,13,25,19],[22,17,24,39],[26,26,47,24],[37,29,37,38],[12,39,53,37],[28,43,14,51],[36,43,49,51]];
+const elephant = [[14,21,25,12],[26,15,37,14,33,20],[18,20,19,31],[22,22,46,20,44,29],[24,29,43,29],
+  [31,24,30,32,16,37],[30,33,34,36,35,50,25,48],[28,37,14,43],[30,42,13,50],[48,32,37,38],[37,41,52,49]];
+const dragon = [[21,10,21,16],[12,16,30,16],[16,19,18,25],[26,19,24,25],[12,26,31,26],
+  [15,33,15,52],[15,33,17,31,25,31,28,34,28,50,25,52],[16,38,27,38],[16,44,27,44],
+  [36,11,36,21,48,21,49,27,36,28,36,48,39,52,50,52,52,47],[36,15,51,15],[36,33,50,33],[36,38,50,38],[36,44,50,44]];
+const traces: Record<string, Lines> = {
+  chariot: car, chariot_tank: car, horse, horse_iron: horse, pawn, pawn_engineer: pawn,
+  loong_piece: dragon, loong_flame: dragon, elephant_mengma: elephant,
+  pawn_e: [[30,11,32,17],[15,19,50,17],[25,22,17,36],[25,27,30,34],[41,22,35,35],[42,27,47,34],[12,41,53,39],[32,35,32,53]],
+  cannon: [[13,22,15,32],[27,20,22,28],[21,13,16,51],[22,35,26,44],
+    [37,12,28,29],[35,21,49,19,45,40,41,39],[34,28,40,27,38,36,34,35],[31,28,31,49,52,48,50,40]],
+  cannon_e: [[12,23,27,21],[19,24,12,40],[16,35,17,48],[19,34,26,32,24,46,21,45],
+    [35,12,27,27],[34,22,49,19,45,42,41,40],[30,30,39,28,37,37,34,36],[32,36,32,50,52,49,50,41]],
+  elephant: [[12,24,29,22],[22,12,21,51],[21,24,12,42],[23,29,28,36],
+    [32,15,34,51],[36,18,49,17,47,48,37,47],[36,28,48,27],[37,37,48,36]],
+  elephant_e: elephant,
+  advisor: [[26,13,12,34],[20,28,20,51],[25,30,53,28],[38,13,38,46],[27,47,51,45]],
+  advisor_e: [[12,31,53,29],[32,14,32,47],[17,48,48,46]],
+  general: [[23,12,19,18],[14,19,16,50],[18,22,28,21,26,29,19,30],[19,36,28,35,26,46,19,45],
+    [33,21,35,41],[36,24,50,22,49,40,45,39],[41,12,41,52]],
+  general_e: [[17,16,16,27,21,26],[12,35,25,33],[18,36,14,49],[25,12,25,52],[40,12,29,23],
+    [40,17,51,17,45,23,31,32],[37,21,42,25],[33,25,37,29],[28,36,54,34],[33,40,39,44],[45,27,45,50,37,48]],
+};
+
+function distance(x: number, y: number, path: number[]): number {
+  let best = Infinity;
+  for (let i = 2; i < path.length; i += 2) {
+    const a = path[i-2], b = path[i-1], dx = path[i]-a, dy = path[i+1]-b;
+    const t = Math.max(0, Math.min(1, ((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy)));
+    best = Math.min(best, (x-a-t*dx)**2 + (y-b-t*dy)**2);
+  }
+  return best;
+}
+
+function traceIcon(key: string, texture: Texture): CharacterData | null {
+  const lines = traces[key] ?? traces[key.slice(0,-2)];
+  if (!lines || typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 66 * (lines.length + 9);
+  canvas.height = 66;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(texture.source.resource as HTMLImageElement, 1, 1);
+  const src = ctx.getImageData(1, 1, 64, 64).data;
+  const atlas = ctx.createImageData(canvas.width, canvas.height);
+  const sums = lines.map(() => ({x:0, y:0, weight:0}));
+  for (let i = 0; i < 4096; i++) {
+    const alpha = src[4*i+3];
+    if (!alpha) continue;
+    const x = i%64 + .5, y = Math.floor(i/64) + .5;
+    let id = 0, best = Infinity;
+    for (let j = 0; j < lines.length; j++) {
+      const d = distance(x,y,lines[j]);
+      if (d < best) { id = j; best = d; }
+    }
+    sums[id].x += x*alpha;
+    sums[id].y += y*alpha;
+    sums[id].weight += alpha;
+    const offset = 4*((Math.floor(y)+1)*canvas.width+Math.floor(x)+1);
+    // Horizontal, vertical and the two palace diagonals. The two sides
+    // separate briefly before the individual strokes scatter.
+    const slots = [0,id+1];
+    for (const [axis,d] of [y-32,x-32,y-x,y+x-64].entries())
+      slots.push(lines.length+1+2*axis+Number(d>=0));
+    for (const index of slots) {
+      const slot = offset + 264*index;
+      atlas.data.fill(255,slot,slot+3);
+      atlas.data[slot+3] = alpha;
+    }
+  }
+  ctx.putImageData(atlas,0,0);
+  const source = Texture.from(canvas, true).source;
+  const frame = (i: number) => new Rectangle(66*i+1,1,64,64);
+  return {
+    fullTexture: texture, mask: new Texture({source, frame: frame(0)}),
+    halves: Array.from({length:8},(_,i)=>new Texture({source,frame:frame(lines.length+1+i)})),
+    strokes: sums.map(({x,y,weight},i) => ({
+      frame: frame(i+1), centroid: weight ? { x:x/weight, y:y/weight } : {x:32,y:32},
+    })),
+  };
+}
 
 export class CharacterStrokeExtractor {
   private renderer: Renderer;
@@ -24,7 +115,7 @@ export class CharacterStrokeExtractor {
     const result = new Map<string, CharacterData>();
     for (const [key, tex] of textureMap.entries()) {
       try {
-        const data = this.extractSingle(tex);
+        const data = traceIcon(key, tex) ?? this.extractSingle(tex);
         if (data) result.set(key, data);
       } catch (e) {
         console.warn(`[CharacterStrokeExtractor] Failed for "${key}":`, e);
@@ -35,7 +126,7 @@ export class CharacterStrokeExtractor {
 
   private extractSingle(texture: Texture): CharacterData | null {
     const sprite = new Sprite(texture);
-    const fullTexture = this.renderer.extract.texture(sprite);
+    const fullTexture = texture;
     const pixelResult = this.renderer.extract.pixels(sprite);
     const w = pixelResult.width;
     const h = pixelResult.height;

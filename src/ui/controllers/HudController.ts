@@ -3,6 +3,8 @@
  * Controller — receives DomUIContext, does NOT import DomUI class.
  */
 
+import { engineBridge } from '../../wasm/EngineBridge';
+import { getFormationTip } from '../../config/levelMeta';
 import { t } from '../../i18n';
 import { ITEM_DEFS } from '../../config';
 import { createKeyedInFlightGuard } from '../../core/itemTransaction';
@@ -98,7 +100,14 @@ export class HudController {
     if (spans[2]) spans[2].textContent = String(data.enemyCount);
     // 粮草 stat：只显示可用粮草（上限移入 tooltip）
     const provEl = spans[3] as HTMLElement | undefined;
-    if (provEl) {
+    const label = el.querySelector('.provisions-stat .hud-label');
+    if (label) label.textContent = t(engineBridge.turnLimit ? 'formation.round' : 'hud.provisionsLabel');
+    if (provEl && engineBridge.turnLimit) {
+      const turn = Math.min(engineBridge.getTurn() + 1, engineBridge.turnLimit);
+      provEl.textContent = `${turn}/${engineBridge.turnLimit}`;
+      provEl.classList.toggle('low-provisions', turn === engineBridge.turnLimit);
+      provEl.title = t('formation.par', { n: engineBridge.formationPar });
+    } else if (provEl) {
       const limit = data.provisionsLimit;
       const isLow = data.provisionsRemaining <= 0;
       provEl.innerHTML = `${data.provisionsRemaining}`;
@@ -203,6 +212,16 @@ export class HudController {
       const diceBtn = header.querySelector('#dice-btn');
       if (diceBtn) diceBtn.addEventListener('click', (e) => { e.stopPropagation(); this.ctx.state.onDiceClick?.(); });
     }
+    let hint = header.querySelector('.formation-hint');
+    if (engineBridge.formationPar) {
+      if (!hint) {
+        hint = document.createElement('span');
+        hint.className = 'formation-hint';
+        header.appendChild(hint);
+      }
+      hint.textContent = '★ ' + t('formation.par', { n: engineBridge.formationPar }) + ' · ' +
+        getFormationTip(engineBridge.getLevel());
+    } else hint?.remove();
   }
 
   /** 确保 .hand-pieces 容器存在；新建时清空失效的元素引用 */
@@ -368,6 +387,10 @@ export class HudController {
   private showHandPieceTip(p: PieceInfo): void {
     const label = PIECE_LABELS[p.pieceType] ?? p.pieceType;
     const cost = p.provisionCost ?? 0;
+    if (engineBridge.formationPar) {
+      this.showQuickBarTip(label + ' · ' + t('formation.' + p.pieceType), 3);
+      return;
+    }
     let detailKey = 'hand.tipArmorBasic';
     if (p.pieceType === 'cannon') detailKey = 'hand.tipCannon';
     else if (p.pieceType === 'chariot' || p.pieceType === 'elephant') detailKey = 'hand.tipArmorBreaker';
@@ -447,6 +470,10 @@ export class HudController {
     this.syncLocalInventory();
     const bar = document.getElementById('ui-quick-bar');
     if (!bar) return;
+    if (engineBridge.formationPar) {
+      bar.classList.add('hidden');
+      return;
+    }
     const scrollEl = document.getElementById('quick-bar-scroll');
     if (!scrollEl) return;
 

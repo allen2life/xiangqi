@@ -34,11 +34,11 @@ const LAZY_SOUND_DEFS: Partial<Record<SoundName, string>> = {
 
 export const PIECE_HIT_SOUNDS: Record<PieceType, SoundName> = {
   [PieceType.PAWN]: 'hit-light',
-  [PieceType.CHARIOT]: 'hit-heavy',
+  [PieceType.CHARIOT]: 'hit-slash',
   [PieceType.CANNON]: 'cannonExplosion',
-  [PieceType.HORSE]: 'hit-slash',
+  [PieceType.HORSE]: 'hit-heavy',
   [PieceType.ELEPHANT]: 'hit-blunt',
-  [PieceType.ADVISOR]: 'hit-whoosh',
+  [PieceType.ADVISOR]: 'hit-slash',
   [PieceType.GENERAL]: 'hit-gong',
   [PieceType.LOONG_FLAME]: 'dragon-breath',
   [PieceType.LOONG_PIECE]: 'loong-roar',
@@ -195,6 +195,34 @@ export class AudioManager {
   }
 
   /** 合成温润清脆的棋子轻叩音（玉石触感 + 盘面微共鸣），音量跟随 sfxVolume。 */
+  playBrush(type: PieceType, meeting: boolean, pitch: number): void {
+    const volume = this.synthSfxVolume;
+    if (!volume) return;
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const tone = (from:number,to:number,duration:number,delay=0) => {
+      const osc=ctx.createOscillator(), gain=ctx.createGain(), t=ctx.currentTime+delay;
+      osc.type=meeting ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(from*pitch,t);
+      osc.frequency.exponentialRampToValueAtTime(to*pitch,t+duration);
+      gain.gain.setValueAtTime(.0001,t);
+      gain.gain.exponentialRampToValueAtTime(.21*volume,t+.008);
+      gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t+duration+.01);
+    };
+    if (meeting) { tone(147,294,.55); tone(220,440,.55,.03); }
+    else if (type===PieceType.HORSE || type===PieceType.HORSE_IRON) {
+      tone(310,82,.065); tone(255,72,.064,.044);
+    } else if (type===PieceType.CANNON) tone(68,162,.13);
+    else if (type===PieceType.ELEPHANT || type===PieceType.ELEPHANT_MENMA) tone(142,48,.19);
+    else if (type===PieceType.ADVISOR) tone(1480,1175,.10);
+    else if (type===PieceType.GENERAL) tone(196,147,.22);
+    else tone(720,310,.07);
+    if (!meeting && pitch>=1.5) tone(330,330,.16);
+  }
+
   playClick(): void {
     const vol = this.synthSfxVolume;
     if (vol <= 0) return;

@@ -21,6 +21,7 @@ export interface KillTarget extends Point {
 }
 export interface ResolveStep {
   playerPieceIndex: number; origin: Point; targets: KillTarget[];
+  resisted?: Point[];
 }
 export interface EnemyConfig {
   pieceType: PieceType; col: number; row: number;

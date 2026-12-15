@@ -82,7 +82,9 @@ describe('PIECE_HIT_SOUNDS', () => {
     expect(PIECE_HIT_SOUNDS[PieceType.CHARIOT_TANK]).toBe('iron-tank');
     expect(PIECE_HIT_SOUNDS[PieceType.PAWN_ENGINEER]).toBe('engineer-bomb');
     expect(PIECE_HIT_SOUNDS[PieceType.PAWN]).toBe('hit-light');
-    expect(PIECE_HIT_SOUNDS[PieceType.CHARIOT]).toBe('hit-heavy');
+    expect(PIECE_HIT_SOUNDS[PieceType.CHARIOT]).toBe('hit-slash');
+    expect(PIECE_HIT_SOUNDS[PieceType.HORSE]).toBe('hit-heavy');
+    expect(PIECE_HIT_SOUNDS[PieceType.ADVISOR]).toBe('hit-slash');
     expect(PIECE_HIT_SOUNDS[PieceType.CANNON]).toBe('cannonExplosion');
     expect(PIECE_HIT_SOUNDS[PieceType.GENERAL]).toBe('hit-gong');
   });

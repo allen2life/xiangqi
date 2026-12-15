@@ -1,9 +1,9 @@
-import { Container, Graphics, Text } from 'pixi.js';
+import { Container, Graphics, Text, Sprite, type Texture } from 'pixi.js';
 import gsap from 'gsap';
 import { CONFIG } from '../config';
 import { logicalToScreen } from '../utils/coord';
 import { Layout } from '../ui/Layout';
-import type { Point } from '../core/types';
+import { PieceType, type Point } from '../core/types';
 import { renderNow } from '../utils/renderLoop';
 
 export enum IntersectionState {
@@ -46,6 +46,25 @@ export class IntersectionRenderer {
   private hoverGfx = new Graphics();
   private reticleGfx = new Graphics();
   private previewBadge = new Container();
+  private previewOrder = new Container();
+  private aimPiece = new Sprite();
+  private previewKey = '';
+  private hiddenBadges: Container[] = [];
+
+  hasPreview(key:string) { return key===this.previewKey; }
+
+  setAim(key:string, texture:Texture|undefined, p:Point, badges:Container[]) {
+    this.previewKey=key;
+    this.hiddenBadges=badges;
+    for (const badge of badges) badge.visible=false;
+    if (!texture) return;
+    const {x,y}=logicalToScreen(p.col,p.row);
+    this.aimPiece.texture=texture;
+    this.aimPiece.anchor.set(.5);
+    this.aimPiece.position.set(x,y);
+    this.aimPiece.scale.set((Layout.pieceRadius*2-3)/64);
+    this.aimPiece.visible=true;
+  }
   private eliminatingLayer = new Container();
 
   private pulseTween: gsap.core.Tween | null = null;
@@ -63,6 +82,7 @@ export class IntersectionRenderer {
   private pointRefCount = new Map<string, number>();
 
   constructor() {
+    this.aimPiece.visible=false;
     // Below-piece layer (forbidden zones rendered under enemy pieces)
     this.belowContainer.addChild(this.idleGfx, this.forbiddenGfx);
     // Above-piece layer
@@ -71,9 +91,11 @@ export class IntersectionRenderer {
       this.enemyThreatGfx,
       this.skillGfx,
       this.previewMarkerGfx,
+      this.previewOrder,
       this.hoverGfx,
       this.eliminatingLayer,
       this.reticleGfx,
+      this.aimPiece,
       this.previewBadge,
     );
   }
@@ -120,8 +142,8 @@ export class IntersectionRenderer {
     const targetKey = `${col},${row}`;
 
     // ── 咬合锁定瞬间的猛烈收缩动效 ──
-    if (isLocked && (!this.wasLocked || this.lastReticleKey !== targetKey)) {
-      this.snapScale.value = 1.55;
+    if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches && isLocked && (!this.wasLocked || this.lastReticleKey !== targetKey)) {
+      this.snapScale.value = 1.12;
       gsap.killTweensOf(this.snapScale);
       gsap.to(this.snapScale, {
         value: 1.0,
@@ -165,9 +187,9 @@ export class IntersectionRenderer {
     }
 
     // ── 2. 四角直角瞄准框（高对比度，确保一眼看清） ──
-    const baseOffset = isLocked ? r + 2 : r + 10;
+    const baseOffset = isLocked ? r + 2 : r + 5;
     const offset = baseOffset * this.snapScale.value;
-    const bracketSize = Math.max(14, r * 0.55) * this.snapScale.value;
+    const bracketSize = Math.max(8, r * 0.42) * this.snapScale.value;
 
     const drawCorners = () => {
       // Top-Left
@@ -206,28 +228,10 @@ export class IntersectionRenderer {
         .stroke({ width: 3.0, color: 0xffffff, alpha: this.snapFlash.alpha });
     }
 
-    // 中心微光环
-    this.reticleGfx.circle(pos.x, pos.y, r)
-      .fill({ color, alpha: isLocked ? (isValid ? 0.3 : 0.2) : 0.1 });
-    this.reticleGfx.circle(pos.x, pos.y, isLocked ? 5 : 3.5)
-      .fill({ color: isLocked ? 0xffffff : color, alpha: isLocked ? 1.0 : 0.7 });
-
-    // ── 3. 触屏拖拽模式：放大镜气泡 ──
-    if (isTouch) {
-      const bubbleY = touchY - 48;
-      const bubbleR = 20;
-
-      this.reticleGfx.moveTo(touchX, bubbleY + bubbleR)
-        .lineTo(cx, cy - offset);
-      this.reticleGfx.stroke({ width: isLocked ? 2.0 : 1.2, color, alpha: isLocked ? 0.7 : 0.3 });
-
-      this.reticleGfx.circle(touchX, bubbleY, bubbleR)
-        .fill({ color: 0x1a2130, alpha: 0.94 })
-        .stroke({ width: isLocked ? 2.5 : 1.8, color, alpha: isLocked ? 1.0 : 0.6 });
-
-      this.reticleGfx.circle(touchX, bubbleY, isLocked ? 5 : 3.5)
-        .fill({ color, alpha: isLocked ? 1.0 : 0.6 });
-    }
+    // Keep the actual character under the reticle, leaving adjacent screens visible.
+    this.reticleGfx.circle(pos.x,pos.y,r)
+      .fill({color:isValid ? 0x922d1e : 0x632a23,alpha:isValid ? .88 : .42})
+      .stroke({color,width:isTouch ? 2.5 : 1.8,alpha:.94});
   }
 
   clearReticle(): void {
@@ -301,13 +305,107 @@ export class IntersectionRenderer {
         .stroke({ width: 1.8, color: badgeColor, alpha: 0.95 });
       this.previewBadge.addChild(pill, txt);
       const clampedX = Math.max(w / 2 + 8, Math.min((Layout.screenWidth || 400) - w / 2 - 8, originPos.x));
-      const clampedY = Math.max(66, originPos.y - (Layout.pieceRadius || 22) - 24);
+      const clampedY = Math.max(66, Layout.boardOrigin.y - Layout.pieceRadius - 17);
       this.previewBadge.x = clampedX;
       this.previewBadge.y = clampedY;
     }
   }
 
+  /** Draw only routes confirmed by the engine. Update occupancy between waves. */
+  showRoutes(origin:Point, type:PieceType, range:Point[],
+    hits:(Point & {step:number; origin?:Point; meeting?:boolean})[],
+    board:{cols:number;rows:number}, lookup:(p:Point)=>PieceType|undefined, formation:boolean) {
+    const g=this.previewMarkerGfx;
+    const pos=(p:Point)=>logicalToScreen(p.col,p.row);
+    const same=(a:Point,b:Point)=>a.col===b.col && a.row===b.row;
+    const occupied=(p:Point,step:number)=>!hits.some(h=>h.step<step && same(h,p)) &&
+      (same(p,origin) || !!lookup(p));
+    const r=Layout.pieceRadius;
+    const traced=new Set<string>();
+    const route=(from:Point,to:Point,kind:PieceType,step:number,meeting=false)=>{
+      const key=[from.col,from.row,to.col,to.row,step].join();
+      if (traced.has(key)) return;
+      traced.add(key);
+      const a=pos(from), b=pos(to), dx=to.col-from.col,dy=to.row-from.row;
+      const indirect=!same(from,origin);
+      const color=meeting?0xffefae:indirect?0x93f3e4:0xffd365;
+      const w=meeting?3:1.8;
+      const mark=(p:Point,platform=false)=>{
+        const c=pos(p);
+        g.circle(c.x,c.y,platform?r+2:4).stroke({color,width:2});
+      };
+      let arch=0;
+      if (kind===PieceType.CANNON) {
+        const dist=Math.max(Math.abs(dx),Math.abs(dy));
+        for(let i=1;i<dist;i++) {
+          const p={col:from.col+Math.sign(dx)*i,row:from.row+Math.sign(dy)*i};
+          if (occupied(p,step)) { mark(p,true); arch=r*1.25; break; }
+        }
+      }
+      if(kind===PieceType.HORSE) mark({col:from.col+Math.trunc(dx/2),row:from.row+Math.trunc(dy/2)});
+      if(kind===PieceType.ELEPHANT) mark({col:from.col+dx/2,row:from.row+dy/2});
+      const n=Math.max(3,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)/6));
+      g.moveTo(a.x,a.y);
+      for(let j=1;j<=n;j++) {
+        const t=j/n, bend=Math.sin(Math.PI*t)*arch;
+        const x=a.x+(b.x-a.x)*t+(dx?0:bend), y=a.y+(b.y-a.y)*t-(dx?bend:0);
+        if(indirect && j%2===0) g.moveTo(x,y); else g.lineTo(x,y);
+      }
+      g.stroke({width:w,color,alpha:.84});
+    };
+    const numbered=new Set<number>();
+    for (const h of hits) {
+      if(!h.origin) continue;
+      const kind=same(h.origin,origin) ? type : lookup(h.origin);
+      if(!kind) continue;
+      route(h.origin,h,kind,h.step,h.meeting);
+      if (!numbered.has(h.step) && (hits.some(p=>p.step!==h.step)||!same(h.origin,origin))) {
+        numbered.add(h.step);
+        const a=pos(h.origin);
+        const txt=new Text({text:String(h.step+1),style:{fontSize:12,fontWeight:'bold',fill:0xffedaa}});
+        txt.anchor.set(.5);
+        txt.position.set(a.x+r*.68,a.y-r*.68);
+        g.circle(txt.x,txt.y,9).fill(0x211714).stroke({width:1,color:0xffd365});
+        this.previewOrder.addChild(txt);
+      }
+    }
+    if (type===PieceType.GENERAL || type===PieceType.ADVISOR) {
+      const mid=Math.floor(board.cols/2);
+      const a=logicalToScreen(mid-1,board.rows-3), b=logicalToScreen(mid+1,board.rows-1);
+      g.rect(a.x,a.y,b.x-a.x,b.y-a.y).stroke({color:0xffda83,width:1.5,alpha:.8});
+    }
+    if (type===PieceType.HORSE || type===PieceType.ELEPHANT) {
+      for (const [x,y] of [[1,1],[-1,1],[1,-1],[-1,-1]]) {
+        const horse=type===PieceType.HORSE;
+        const dc=horse?(y===1?x:0):x, dr=horse?(y===1?0:x):y;
+        const mid={col:origin.col+dc,row:origin.row+dr};
+        const end={col:origin.col+2*dc,row:origin.row+2*dr};
+        if(end.col<0||end.col>=board.cols||end.row<0||end.row>=board.rows ||
+            (!horse && formation && (origin.row<5 || end.row<5))) continue;
+        if(!occupied(mid,0)) continue;
+        const a=pos(mid), b=pos(origin);
+        const cx=(a.x+b.x)/2,cy=(a.y+b.y)/2;
+        g.moveTo(cx-5,cy+4).lineTo(cx-1,cy-4).moveTo(cx+1,cy+4).lineTo(cx+5,cy-4)
+          .stroke({width:2.5,color:hits.some(p=>same(p,mid))?0x93f3e4:0xff7055});
+      }
+    }
+    // Show potential paths even on setup moves without a victim.
+    for(const p of range) {
+      if (hits.some(h=>h.origin && same(h.origin,origin) && same(h,p))) continue;
+      if (type===PieceType.CANNON || type===PieceType.CHARIOT) {
+        const dc=Math.sign(p.col-origin.col),dr=Math.sign(p.row-origin.row);
+        if (range.some(q=>q.col===p.col+dc && q.row===p.row+dr)) continue;
+      } else if (![PieceType.PAWN,PieceType.ADVISOR,PieceType.GENERAL,PieceType.HORSE,PieceType.ELEPHANT].includes(type)) continue;
+      route(origin,p,type,0);
+    }
+  }
+
   clearPreviewMarkers(): void {
+    this.previewKey='';
+    this.aimPiece.visible=false;
+    for (const badge of this.hiddenBadges) if (!badge.destroyed) badge.visible=true;
+    this.hiddenBadges=[];
+    for (const child of this.previewOrder.removeChildren()) child.destroy();
     this.previewMarkerGfx.clear();
     while (this.previewBadge.children.length > 0) {
       const child = this.previewBadge.children[0];
@@ -531,15 +629,17 @@ export class IntersectionRenderer {
   destroy(): void {
     if (this.pulseTween) { this.pulseTween.kill(); this.pulseTween = null; }
     if (this.flashTween) { this.flashTween.kill(); this.flashTween = null; }
+    gsap.killTweensOf(this.snapScale);
+    gsap.killTweensOf(this.snapFlash);
     this.idleGfx.destroy();
     this.forbiddenGfx.destroy();
     this.validGfx.destroy();
     this.enemyThreatGfx.destroy();
     this.skillGfx.destroy();
+    this.clearPreviewMarkers();
     this.previewMarkerGfx.destroy();
     this.hoverGfx.destroy();
     this.reticleGfx.destroy();
-    this.clearPreviewMarkers();
     this.previewBadge.destroy();
     this.clearEliminatingLayer();
     this.eliminatingLayer.destroy();

@@ -57,4 +57,26 @@ describe('turn snapshot persistence', () => {
     expect(SaveManager.loadTurnSnapshot()?.turnCount).toBe(1);
     expect(SaveManager.loadPreviousTurnSnapshot()?.turnCount).toBe(0);
   });
+
+  it('archives incompatible checkpoint and snapshots instead of deleting them silently', () => {
+    SaveManager.saveGameState(state(2));
+    SaveManager.initializeTurnSnapshots(state(1));
+    SaveManager.rotateTurnSnapshots(state(2));
+
+    expect(SaveManager.archiveIncompatibleGameState()).toBe(true);
+    expect(SaveManager.hasGameState()).toBe(false);
+    expect(SaveManager.loadTurnSnapshot()).toBeNull();
+    const archivedRaw = localStorage.getItem(SaveManager.ARCHIVED_CHECKPOINT_KEY);
+    expect(archivedRaw).not.toBeNull();
+    const archived = JSON.parse(archivedRaw!) as {
+      archivedAt: number;
+      checkpoint: string | null;
+      turnSnapshot: string | null;
+      previousTurnSnapshot: string | null;
+    };
+    expect(typeof archived.archivedAt).toBe('number');
+    expect(archived.checkpoint).toBeTruthy();
+    expect(archived.turnSnapshot).toBeTruthy();
+    expect(archived.previousTurnSnapshot).toBeTruthy();
+  });
 });

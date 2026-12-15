@@ -7,7 +7,7 @@ describe('record binding field mapping', () => {
     issuedAt: Date.now() - 1_000,
     expiresAt: Date.now() + 60_000,
     levelId: 4,
-    rulesetId: 'xiangqiblast-v10-casual5m',
+    rulesetId: 'xiangqiblast-v11-formation',
   };
 
   it('maps server fields into saved binding and protocol-v4 publish fields', () => {
@@ -18,7 +18,7 @@ describe('record binding field mapping', () => {
       runNonce: 'ab'.repeat(32),
       recordProtocolVersion: 4,
       levelId: 4,
-      rulesetId: 'xiangqiblast-v10-casual5m',
+      rulesetId: 'xiangqiblast-v11-formation',
     });
   });
 
@@ -53,5 +53,20 @@ describe('record binding field mapping', () => {
   it('rejects a run-start response for a different level or ruleset', () => {
     expect(() => mapRunStartToRecordBinding('aa'.repeat(32), 5, response)).toThrow('err.binding_server_level_mismatch');
     expect(() => mapRunStartToRecordBinding('aa'.repeat(32), 4, { ...response, rulesetId: 'other' })).toThrow('err.binding_server_level_mismatch');
+  });
+
+  it('marks legacy v10 bindings as ruleset_outdated instead of binding_level_mismatch', () => {
+    const legacyBinding = {
+      hash: 'aa'.repeat(32),
+      runNonce: 'ab'.repeat(32),
+      issuedAt: Date.now() - 1_000,
+      expiresAt: Date.now() + 60_000,
+      levelId: 4,
+      rulesetId: 'xiangqiblast-v10-casual5m',
+    };
+    expect(() => createPublishBindingFields({ recordBinding: legacyBinding as never }, 'aa'.repeat(32), 4)).toThrow('err.ruleset_outdated');
+    expect(createResumedPublicationState({ recordBinding: legacyBinding as never }, 'aa'.repeat(32), 4)).toEqual({
+      recordPublishError: 'err.ruleset_outdated',
+    });
   });
 });

@@ -9,11 +9,9 @@ import { INK_THEME } from '../effects/themes/InkTheme';
 import { GOLD_THEME } from '../effects/themes/GoldTheme';
 import { SHATTER_THEME } from '../effects/themes/ShatterTheme';
 import { CharacterShatterPool } from '../effects/CharacterShatterPool';
-import { KINGS_MEETING } from '../effects/EffectConstants';
-import { playTransientShockwave } from '../effects/ShockwaveHelper';
 import { WasmTurnManager, wasmToTsPiece, TS_PIECE_TO_WASM } from '../wasm/WasmTurnManager';
 import type { PieceObj } from '../wasm/WasmTurnManager';
-import { PieceType as WasmPieceType, PIECE_NAMES as WasmPieceNames } from '../wasm/types';
+import { Camp as WasmCamp, PieceType as WasmPieceType, PIECE_NAMES as WasmPieceNames } from '../wasm/types';
 import type { RecruitSpawn } from '../wasm/types';
 import { SaveManager } from '../core/SaveManager';
 import { engineBridge, loadEngine } from '../wasm/EngineBridge';
@@ -72,7 +70,6 @@ export class GameScene {
   private boundOnPieceStyleChange: (() => void) | null = null;
   private _resizeTimer: ReturnType<typeof setTimeout> | null = null;
   private currentThemeId: 'ink' | 'gold' | 'shatter' = 'shatter';
-  private removeTl: gsap.core.Timeline | null = null;
 
   private ui: UIBridge = new DomUI();
 
@@ -86,8 +83,8 @@ export class GameScene {
   /** 本局起始种子（用于免后端同局挑战链接） */
   private currentRunSeed = 0;
   /** 本回合已打出击杀的棋子类型与高光绝杀称号 */
-  private turnKillTypes: PieceType[] = [];
-  private turnTriggeredClassicCallout = false;
+
+
   private lastVictoryCallout = '';
   /** 最近一次结算数据（用于分享回放） */
   private lastSettlementData: SettlementData | null = null;
@@ -217,13 +214,25 @@ export class GameScene {
           // 真正的磁吸落子：棋子从玩家点击/松手的屏幕原点斜向磁吸吸入目标交叉点
           const startX = originX !== undefined ? originX : targetPos.x;
           const startY = originY !== undefined ? originY - 45 : targetPos.y - 70;
-          wrapper.x = startX;
-          wrapper.y = startY;
-          wrapper.scale.set(0.8, 1.25);
-          gsap.timeline()
-            .to(wrapper, { x: targetPos.x, y: targetPos.y, duration: CONFIG.ANIM.PLACE, ease: 'power2.in' })
-            .to(wrapper.scale, { x: 1.35, y: 0.65, duration: 0.08, ease: 'power1.out' })
-            .to(wrapper.scale, { x: 1.0, y: 1.0, duration: 0.28, ease: 'back.out(3)' });
+          if (this.effectPlayer.reduced) {
+            AudioManager.getInstance().play('place');
+            this.haptic(6);
+          } else {
+            wrapper.position.set(startX,startY);
+            wrapper.scale.set(1.06);
+            gsap.to(wrapper, { ...targetPos, duration:.08, ease:'power2.out' });
+            gsap.to(wrapper.scale, { x:1.09,y:.89,duration:.08,ease:'power2.out' });
+            gsap.to(wrapper.scale, { x:1,y:1,delay:.08,duration:.065,ease:'power2.out' });
+            const wave = this.previewLayer.addChild(new Graphics().circle(0,0,Layout.pieceRadius)
+              .stroke({color:0x54341e,width:2}));
+            wave.position.set(targetPos.x,targetPos.y);
+            wave.visible=false;
+            gsap.timeline({onComplete:()=>{wave.destroy();}})
+              .call(()=>{ AudioManager.getInstance().play('place'); this.haptic(6); },[],.075)
+              .set(wave,{visible:true},.075)
+              .to(wave.scale,{x:1.56,y:1.56,duration:.13,ease:'power2.out'},.075)
+              .to(wave,{alpha:0,duration:.13},.075);
+          }
         }
       }
       this.checkStalemate();
@@ -449,8 +458,8 @@ export class GameScene {
   private showEnterBattle(): void {
     const el = document.createElement('div');
     el.className = 'enter-battle';
-    const formation = !this.dailyChallengeDate ? getFormationName(this.currentLevel) : '';
-    const tip = !this.dailyChallengeDate ? getFormationTip(this.currentLevel) : '';
+    const formation = this.campaignMode && !this.dailyChallengeDate ? getFormationName(this.currentLevel) : '';
+    const tip = this.campaignMode && !this.dailyChallengeDate ? getFormationTip(this.currentLevel) : '';
     const subHtml = this.dailyChallengeDate
       ? `<div class="enter-battle-meta">${t('daily.levelTag', { date: this.dailyChallengeDate })}</div>`
       : formation
@@ -617,7 +626,7 @@ export class GameScene {
     const fullSave = SaveManager.loadGameState();
     // Ensure engine and piece icons are ready before either restoring or creating a game.
     await Promise.all([loadEngine(), preloadPieceIcons()]);
-    // Initialize shatter pool (needs web font loaded for Chinese char extraction)
+    // Build the shared stroke atlases after loading the board icons.
     if (this.shatterPool) await this.shatterPool.init(this.app.renderer);
     let restoredSave = false;
     if (fullSave && fullSave.level === this.currentLevel) {
@@ -639,9 +648,9 @@ export class GameScene {
       engineBridge.platformInit(SaveManager.getHash(), '1');
       restoredSave = true;
       } catch (error) {
-        console.warn('[GameScene] discarded incompatible save', error);
-        SaveManager.clearGameState();
-        this.ui.showToast(t('toast.engineCompat'), 3);
+        console.warn('[GameScene] archived incompatible save', error);
+        SaveManager.archiveIncompatibleGameState();
+        this.ui.showToast(t('toast.saveArchivedCompat'), 3);
       }
     }
     if (!restoredSave) {
@@ -669,7 +678,13 @@ export class GameScene {
               levelConfig = text;
             }
           }
-        } catch { /* 无对应 JSON 文件时使用程序生成 */ }
+        } catch { /* A failed puzzle fetch must not start a different board. */ }
+        if (!levelConfig) {
+          this.cleanupScene();
+          this.start();
+          this.ui.showToast(t('formation.loadError'), 3);
+          return;
+        }
       }
       this.currentRunSeed = this.replaySeed ?? ((this.currentLevel * 73856093 + 1) >>> 0);
       this.turnManager = new WasmTurnManager(this.currentLevel, this.replaySeed, levelConfig);
@@ -697,11 +712,12 @@ export class GameScene {
     this.pieceRenderer.renderAll([...this.turnManager.enemyUnits, ...this.turnManager.hand]);
     this.intersectionRenderer.showForbiddenZones(this.turnManager.forbiddenZone.getAllZonePoints());
     this.refreshUI();
+    const scene = this.effectPlayer;
     // If restored game is already won/lost, show settlement immediately
     if (this.turnManager.gameResult !== GameResult.NONE) {
-      setTimeout(() => this.checkGameOver(), 500);
+      setTimeout(() => { if (scene===this.effectPlayer && !this.isAnimating) this.checkGameOver(); }, 500);
     } else {
-      setTimeout(() => this.checkStalemate(), 600);
+      setTimeout(() => { if (scene===this.effectPlayer && !this.isAnimating) this.checkStalemate(); }, 600);
     }
     this.ui.setPendingItemUsage(this.turnManager.pendingItemUsage.pendingUsage);
     if (restoredSave) {
@@ -726,6 +742,7 @@ export class GameScene {
         onUndo: () => this.onUndo(),
         onSkip: () => this.onSkipTurn(),
         onConfirm: () => this.onConfirm(),
+        onSpeed: speed => this.effectPlayer.setReplaySpeed(speed),
         onUseItem: (code) => {
           this.turnManager.useItem(code as EngineItemType);
           this.refreshUI();
@@ -756,6 +773,7 @@ export class GameScene {
     // refreshHUD → updateHand has now filled ui-hand, so re-measure immediately
     // to avoid rendering pieces at the wrong positions during the rAF gap.
     this.onResize();
+    const measure = () => { if (this.effectPlayer===scene) this.onResize(); };
     // Re-measure board layout now that UI elements are visible.
     // Use double-rAF: first frame schedules measurement after the browser has
     // had a chance to lay out the freshly-built DOM (CSS/fonts may still be
@@ -763,10 +781,10 @@ export class GameScene {
     // catches late layout shifts after the first paint. setTimeout fallback
     // covers inactive-tab case where rAF is throttled.
     requestAnimationFrame(() => {
-      this.onResize();
-      requestAnimationFrame(() => this.onResize());
+      measure();
+      requestAnimationFrame(measure);
     });
-    setTimeout(() => this.onResize(), 200);
+    setTimeout(measure, 200);
     // Font loading is the last common cause of late layout shifts: ui-hand
     // height depends on the rendered font metrics of hand pieces, so when
     // @font-face resolves after the 200ms fallback, handTop changes silently
@@ -774,9 +792,9 @@ export class GameScene {
     // off their grid intersections. Re-measure once fonts are ready, plus a
     // longer 1s fallback for slow networks where fonts.ready is delayed.
     if (document.fonts?.ready) {
-      document.fonts.ready.then(() => this.onResize());
+      document.fonts.ready.then(measure);
     }
-    setTimeout(() => this.onResize(), 1000);
+    setTimeout(measure, 1000);
 
     this.app.stage.eventMode = 'static';
     this.app.stage.hitArea = this.app.screen;
@@ -795,15 +813,18 @@ export class GameScene {
     this.boundOnKeyDown = (e) => this.onKeyDown(e);
     window.addEventListener('keydown', this.boundOnKeyDown);
     if (this.boundOnPieceStyleChange) window.removeEventListener('piecestylechange', this.boundOnPieceStyleChange);
-    this.boundOnPieceStyleChange = () => this.refreshUI();
+    this.boundOnPieceStyleChange = () => { if (!this.isAnimating) this.refreshUI(); };
     window.addEventListener('piecestylechange', this.boundOnPieceStyleChange);
 
     // 接入屏幕震动目标 + reduced-motion 偏好
     this.effectPlayer.setShakeTarget(this.app.stage);
 
     const enemyAlive = this.turnManager.enemyUnits.filter(u => u.alive && !u.isStatue).length;
-    if (this.turnManager.recordPublishError) this.ui.showToast(t(this.turnManager.recordPublishError), 5);
-    else this.ui.showToast(t('toast.levelStart', { level: this.currentLevel, count: enemyAlive }), 3);
+    if (this.turnManager.recordPublishError === 'err.ruleset_outdated') {
+      this.ui.showToast(t('toast.legacyResumeLocalOnly'), 5);
+    } else if (this.turnManager.recordPublishError) {
+      this.ui.showToast(t(this.turnManager.recordPublishError), 5);
+    } else this.ui.showToast(t('toast.levelStart', { level: this.currentLevel, count: enemyAlive }), 3);
     if (AudioManager.getInstance().getBgmVolume() > 0) AudioManager.getInstance().playBgm();
   }
 
@@ -813,10 +834,11 @@ export class GameScene {
 
   private refreshUI(): void {
     const aliveGuards = this.turnManager.enemyUnits.filter(u => this.isRoyalGuardUnit(u)).length;
+    const hasGeneral = this.turnManager.enemyUnits.some(u => u.alive && u.pieceType === PieceType.GENERAL);
     const annotatedEnemies = this.turnManager.enemyUnits
       .filter(u => u.alive)
       .map(u => {
-        (u as any).isRoyalGuard = this.isRoyalGuardUnit(u);
+        (u as any).isRoyalGuard = hasGeneral && this.isRoyalGuardUnit(u);
         (u as any).isShielded = u.pieceType === PieceType.GENERAL && aliveGuards > 0;
         return u;
       });
@@ -827,6 +849,7 @@ export class GameScene {
       ...this.turnManager.boardPieces,
     ];
     this.pieceRenderer.renderAll(units);
+    this.intersectionRenderer.clearPreviewMarkers();
     // Add order badges to placed pieces on board (gold circle + black digit)
     this.turnManager.placed.forEach((p, i) => {
       if (!p.position) return;
@@ -847,7 +870,7 @@ export class GameScene {
       });
       txt.anchor.set(0.5);
       badge.addChild(txt);
-      badge.x = 14; badge.y = -14;
+      badge.x = Layout.pieceRadius*.68; badge.y = -Layout.pieceRadius*.68;
       wrapper.addChild(badge);
     });
     if (!this.turnManager.unsealed) {
@@ -893,7 +916,8 @@ export class GameScene {
     const orbTimelines: gsap.core.Timeline[] = [];
     const total = flamePositions.length;
     const perFlame = 3; // soul orbs per flame
-    if (total === 0) { onComplete(); return; }
+    if (total === 0 || this.effectPlayer.reduced) { onComplete(); return; }
+    const scene = this.effectPlayer;
     let safetyTimer: ReturnType<typeof setTimeout>;
     const safeComplete = () => {
       if (finished) return;
@@ -903,6 +927,7 @@ export class GameScene {
     };
     // Safety: stop pending animations and finish cleanly after 4 seconds.
     safetyTimer = setTimeout(() => {
+      if (scene!==this.effectPlayer) return;
       console.warn('[soulFlight] safety timeout — forcing onComplete');
       for (const timeline of orbTimelines) timeline.kill();
       for (const child of [...this.previewLayer.children]) {
@@ -930,15 +955,14 @@ export class GameScene {
       const stagger = fi * 0.1;
 
       for (let i = 0; i < perFlame; i++) {
-        // Create a glowing soul orb with 3 layers
-        const orb = new Graphics();
+        const dragon = this.shatterPool?.getMask(this.shatterPool.getPlayerKey(PieceType.LOONG_FLAME));
+        const orb = dragon ? new Sprite(dragon) : new Graphics().circle(0,0,4).fill(0xffd365);
+        if (orb instanceof Sprite) {
+          orb.anchor.set(.5);
+          orb.scale.set(.48);
+          orb.tint = i%2 ? 0xd7b171 : 0xffedac;
+        }
         orb.label = 'soul-orb';
-        // Outer purple glow
-        orb.circle(0, 0, 9).fill({ color: 0xb388ff, alpha: 0.18 });
-        // Mid soft ring
-        orb.circle(0, 0, 5).fill({ color: 0xc9a8ff, alpha: 0.45 });
-        // Inner bright core
-        orb.circle(0, 0, 2.5).fill({ color: 0xffffff, alpha: 0.85 });
         orb.x = from.x + (Math.random() - 0.5) * 8;
         orb.y = from.y;
         this.previewLayer.addChild(orb);
@@ -1093,7 +1117,7 @@ export class GameScene {
     const stormCharge = this.animatingStormCharge !== null ? this.animatingStormCharge : this.turnManager.stormCharge;
     const stormFrac = this.turnManager.MAX_STORM_CHARGE > 0 ? Math.min(1, stormCharge / this.turnManager.MAX_STORM_CHARGE) : 0;
     const enemyCount = this.turnManager.enemyUnits.filter(u => u.alive && !u.isStatue).length;
-    this.ui.updateHUD({ level: this.currentLevel, score: this.turnManager.score, enemyCount, stormProgress: stormFrac, stormActive: true, provisionsRemaining: this.turnManager.provisionsRemaining, provisionsLimit: this.turnManager.provisionsLimit, provisionsBonus: this.turnManager.provisionsBonus });
+    this.ui.updateHUD({ level: this.currentLevel, score: this.turnManager.score, enemyCount, stormProgress: stormFrac, stormActive: !engineBridge.formationPar, provisionsRemaining: this.turnManager.provisionsRemaining, provisionsLimit: this.turnManager.provisionsLimit, provisionsBonus: this.turnManager.provisionsBonus });
     this.ui.setSessionEarnedLoongSouls(this.getUnsettledLoongSoulCount());
     this.loongLamp?.setCount(this.getDisplayedLoongSoulCount());
     // 粮草成本随棋子属性从引擎查（引擎唯一来源），供手牌左下角角标显示
@@ -1101,7 +1125,7 @@ export class GameScene {
       const wasmPt = TS_PIECE_TO_WASM[p.pieceType as PieceType] ?? WasmPieceType.PAWN;
       return {
         id: p.id, pieceType: p.pieceType, skillName: p.skill.name ?? '',
-        provisionCost: engineBridge.getUnitSpec(wasmPt)?.provisionCost ?? 0,
+        provisionCost: engineBridge.formationPar ? 0 : engineBridge.getUnitSpec(wasmPt)?.provisionCost ?? 0,
       };
     };
     this.ui.updateHand(this.turnManager.hand.map(toInfo), this.turnManager.selectedHandIndex,
@@ -1183,8 +1207,32 @@ export class GameScene {
       return;
     }
 
+    const previewKey = [piece.id,col,row,this.turnManager.placed.length,Layout.cellSize].join();
+    if (this.intersectionRenderer.hasPreview(previewKey)) return;
     const range = piece.skill.getAttackRange({ col, row });
     this.intersectionRenderer.showSkillRange(range);
+    const paths = (hits:ReturnType<typeof engineBridge.formationPreview>) => {
+      this.intersectionRenderer.showRoutes({col,row},piece.pieceType,range,hits,engineBridge.getBoardSize(),
+        p=>this.pieceRenderer.getContainerAt(p.col,p.row)?.label as PieceType|undefined,!!engineBridge.formationPar);
+      const badges:Container[]=[];
+      for (const p of this.turnManager.placed) {
+        const badge = this.pieceRenderer.getContainer(p.id)?.getChildByLabel('order-badge');
+        if (badge && hits.some(h=>h.origin?.col===p.position?.col && h.origin?.row===p.position?.row)) badges.push(badge);
+      }
+      this.intersectionRenderer.setAim(previewKey,getPieceIconTexture(piece.pieceType,true),{col,row},badges);
+    };
+    if (engineBridge.formationPar) {
+      const hits = engineBridge.formationPreview(TS_PIECE_TO_WASM[piece.pieceType] ?? WasmPieceType.NONE, col, row);
+      const markers: PreviewTargetMarker[] = hits.map(p => ({ col: p.col, row: p.row, kind: 'kill' }));
+      const general = this.turnManager.enemyUnits.find(u => u.alive && u.pieceType === PieceType.GENERAL);
+      const wins = hits.some(p => general?.position?.col === p.col && general.position.row === p.row);
+      const summary = wins ? t('formation.finish') : hits.length
+        ? t('formation.preview', { n: hits.length, pieces: new Set(hits.map(p => p.step)).size })
+        : t('formation.setup');
+      this.intersectionRenderer.showPreviewMarkers(col, row, markers, summary, hits.length ? 0xffd700 : 0x8de8dc);
+      paths(hits);
+      return;
+    }
 
     // 推演先序已放置棋子的击杀，实时反映“第1步破盾 -> 第2步斩首”
     let remainingGuards = this.turnManager.enemyUnits.filter(u => this.isRoyalGuardUnit(u)).length;
@@ -1272,6 +1320,7 @@ export class GameScene {
     }
 
     this.intersectionRenderer.showPreviewMarkers(col, row, markers, summary, badgeColor);
+    paths([]);
   }
 
   private clearEnemyInspect(): void {
@@ -1298,24 +1347,24 @@ export class GameScene {
         : (TS_PIECE_TO_WASM[enemy.pieceType as PieceType] ?? WasmPieceType.PAWN);
     const threatRange = (enemy.isCity || enemy.isStatue)
       ? []
-      : engineBridge.getSkillRange(wasmPt, col, row, 1);
+      : engineBridge.getSkillRange(wasmPt, col, row, WasmCamp.ENEMY);
 
     this.intersectionRenderer.showEnemyThreat(col, row, threatRange);
     renderNow();
 
     let desc = '';
     if (enemy.isStatue) {
-      desc = t('inspect.statue');
+      desc = t(engineBridge.formationPar ? 'formation.stone' : 'inspect.statue');
     } else if (enemy.isCity) {
       desc = t('inspect.city');
     } else if (enemy.pieceType === PieceType.GENERAL) {
       desc = aliveGuards > 0
         ? t('inspect.generalShielded', { n: aliveGuards })
         : t('inspect.generalExposed');
-    } else if (this.isRoyalGuardUnit(enemy)) {
+    } else if (this.isRoyalGuardUnit(enemy) && this.turnManager.enemyUnits.some(u => u.alive && u.pieceType === PieceType.GENERAL)) {
       desc = `${PIECE_LABELS[enemy.pieceType] ?? ''} · ${t('inspect.royalGuard')}`;
     } else {
-      desc = `${PIECE_LABELS[enemy.pieceType] ?? ''} · ${t('inspect.regular')}`;
+      desc = `${PIECE_LABELS[enemy.pieceType] ?? ''} · ${t(engineBridge.formationPar ? 'formation.enemy' : 'inspect.regular')}`;
     }
 
     document.getElementById('enemy-inspect-tip')?.remove();
@@ -1693,6 +1742,10 @@ export class GameScene {
     this.turnStats.endTurn();
     this.turnManager.skipTurn();
     this.intersectionRenderer.clearAll();
+    if (this.turnManager.gameResult !== GameResult.NONE) {
+      this.checkGameOver();
+      return;
+    }
     this.refreshUI();
     SaveManager.rotateTurnSnapshots(this.turnManager.exportState());
     this.turnStats.startTurn(this.currentLevel);
@@ -1706,8 +1759,8 @@ export class GameScene {
   private onConfirm(): void {
     if (this.isAnimating || !this.turnManager.canConfirm()) return;
     this.clearEnemyInspect();
-    this.turnKillTypes = [];
-    this.turnTriggeredClassicCallout = false;
+
+
     this.turnStats.endTurn();
     // R2：confirm 前 snapshot 引擎聚合分，用于按类别拆分本回合每步得分（引擎权威）
     const prevDetails = {
@@ -1728,10 +1781,6 @@ export class GameScene {
     this.perKillScore = this.turnManager.buildPerKillScores(prevDetails, steps);
     this.comboStep = 0;
     this.intersectionRenderer.clearAll();
-    // 落子确认音 + 触觉反馈
-    AudioManager.getInstance().play('place');
-    this.haptic(8);
-
     const finishTurn = () => {
       this.isAnimating = false;
       // R2：引擎权威对齐。飘分仅覆盖类别基础分（pieces/city/statue/ally），
@@ -1748,12 +1797,13 @@ export class GameScene {
       // 恢复 BGM（终局击杀高潮可能已压低）
       AudioManager.getInstance().restoreBgm();
       this.intersectionRenderer.showForbiddenZones(this.turnManager.forbiddenZone.getAllZonePoints());
-      this.refreshUI();
+      if (this.pendingResize) this.onResize(); else this.refreshUI();
       this.saveCheckpoint();
       SaveManager.rotateTurnSnapshots(this.turnManager.exportState());
       // Delay settlement so the battle climax (shake/flash/vignette/slow-mo) has room to breathe
-      setTimeout(() => this.checkGameOver(), 350);
-      setTimeout(() => this.checkStalemate(), 450);
+      const active = this.effectPlayer;
+      setTimeout(() => { if (active===this.effectPlayer && !this.isAnimating) this.checkGameOver(); }, 350);
+      setTimeout(() => { if (active===this.effectPlayer && !this.isAnimating) this.checkStalemate(); }, 450);
       // 本回合结算完成：下一回合计时开始（游戏若已结束则计时器空跑，无记录）
       this.turnStats.startTurn(this.currentLevel);
     };
@@ -1774,7 +1824,7 @@ export class GameScene {
       this.intersectionRenderer.clearAll();
       const spawns = this.turnManager.afterResolve();
       this.animatingStormCharge = null;  // 回退到引擎权威值（消耗后的剩余）
-      const stormRewarded = this.turnManager.gameResult === GameResult.NONE
+      const stormRewarded = !engineBridge.formationPar && this.turnManager.gameResult === GameResult.NONE
         && (prevStorm + enemyKillsThisTurn >= this.turnManager.MAX_STORM_CHARGE)
         && (this.turnManager.stormCharge < prevStorm + enemyKillsThisTurn);
       const flames = [...this.turnManager.consumedFlames];
@@ -1808,187 +1858,82 @@ export class GameScene {
   }
 
   private playResolveSteps(steps: ResolveStep[], onComplete: () => void): void {
-    // 风暴槽从当前值开始，随每个 step 的击杀动效逐步增长
     this.animatingStormCharge = this.turnManager.stormCharge;
-    this.playStepResolve(0, steps, onComplete);
-  }
-
-  private playStepResolve(idx: number, steps: ResolveStep[], onComplete: () => void): void {
-    // All steps done — defer to onComplete callback which handles storm spawns
-    if (idx >= steps.length) {
-      onComplete();
-      return;
-    }
-
-    const step = steps[idx];
-    const isKingsMeeting = step.playerPieceIndex === -1;
-    const isLoongPiece = step.playerPieceIndex === -2;
-
-    // common handler for kills in a step (enemy + ally)
-    const animateKills = () => {
-      // 击杀确认音（defeat 动画结束后、棋子移除时）
-      if (step.targets.some(t => t.eid)) {
-        AudioManager.getInstance().play('eliminate');
-      }
-      for (const t of step.targets) {
-        const eid = t.eid, aid = t.aid;
-        if (eid) {
-          this.intersectionRenderer.playEliminating(t.col, t.row);
-          this.showScorePop(t.col, t.row, eid);
-          let wrapper = this.pieceRenderer.getContainer(eid);
-          // Fallback: ID-based lookup can fail if syncState rebuilt _enemies with new IDs.
-          // Try position-based lookup as safety net.
-          if (!wrapper) wrapper = this.pieceRenderer.getContainerAt(t.col, t.row);
-          if (wrapper) {
-            this.fadeOutKilledPiece(wrapper, eid);
-          }
-        }
-        if (aid) {
-          this.showScorePop(t.col, t.row, aid);
-          let wrapper = this.pieceRenderer.getContainer(aid);
-          if (!wrapper) wrapper = this.pieceRenderer.getContainerAt(t.col, t.row);
-          if (wrapper) {
-            this.fadeOutKilledPiece(wrapper, aid);
-          }
-        }
-      }
-      // 风暴槽实时增长：本 step 击杀动效完结时累加消除数（敌方+己方）
-      if (this.animatingStormCharge !== null) {
-        this.animatingStormCharge += step.targets.filter(t => t.eid || t.aid).length;
-        this.refreshHUD();
-      }
-    };
-
-    if (isLoongPiece) {
-      // Capture the sacrifice/self-destruct piece wrapper before it's removed from state
-      const sacKey = `${step.origin.col},${step.origin.row}`;
-      const sacPiece = this.turnManager.placed.find(
-        p => p.position?.col === step.origin.col && p.position?.row === step.origin.row
-      );
-      if (sacPiece) {
-        const w = this.pieceRenderer.getContainer(sacPiece.id);
-        if (w) this._sacrificeWrappers.set(sacKey, w);
-      }
-      this.playLoongDescent(step, () => {
-        // Fade out the loong piece's own container (self-destruction)
-        const lw = this._sacrificeWrappers.get(sacKey);
-        if (lw && sacPiece) {
-          this.fadeOutKilledPiece(lw, sacPiece.id);
-        }
-        animateKills();
-        this.playStepResolve(idx + 1, steps, onComplete);
-      });
-      return;
-    }
-
-    if (isKingsMeeting) {
-      // 王见王·破阵：双王对峙光束 → 3 线扫荡 → 命中爆发 → 帅的舍身 → 九宫格印章纹
-      this.playKingsMeetingStep(step, animateKills, () => {
-        this.playStepResolve(idx + 1, steps, onComplete);
-      });
-      return;
-    }
-
-    if (step.playerPieceIndex >= 0) {
-      const piece = this.turnManager.placed[step.playerPieceIndex];
-      if (piece) {
-        const wrapper = this.pieceRenderer.getContainer(piece.id);
-        if (wrapper) {
-          const badge = wrapper.getChildByLabel?.('order-badge');
-          if (badge) { badge.removeFromParent(); badge.destroy(); }
-        }
-      }
-    }
-
-    // 空击步（0 目标）：不浪费前摇/空挥时长，直接跳过到下一步
-    if (!isKingsMeeting && !isLoongPiece && step.targets.length === 0) {
-      this.playStepResolve(idx + 1, steps, onComplete);
-      return;
-    }
-
-    const pieceType = (step.playerPieceIndex >= 0 && step.playerPieceIndex < this.turnManager.placed.length) ? this.turnManager.placed[step.playerPieceIndex].pieceType : PieceType.PAWN;
-    // 棋子发射音在 cast 时刻（炮车开火等）
     const audio = AudioManager.getInstance();
-    if (pieceType === PieceType.CANNON) audio.play('cannonFire');
-
-    const targetContainers: (Container | null)[] = step.targets.map(t =>
-      t.eid ? (this.pieceRenderer.getContainer(t.eid) ?? this.pieceRenderer.getContainerAt(t.col, t.row) ?? null) : null,
-    );
-    // 终局判定：本步击杀敌人 + 之后无更多击杀 + (杀将帅 或 清场)
-    // 注：WasmTurnManager.resolve 生成所有 step 时已把被击杀敌人 alive=false，
-    //     所以 enemyAliveAfter 是整回合终态，必须用 hasMoreKills 区分「本步是否是最后一击」
-    const killedGeneral = step.targets.some(t => {
-      if (!t.eid) return false;
-      const u = this.turnManager.enemyUnits.find(u => u.id === t.eid);
-      return u?.pieceType === PieceType.GENERAL;
-    });
-    const thisStepKills = step.targets.some(t => t.eid);
-    const hasMoreKills = steps.slice(idx + 1).some(s => s.targets.some(t => t.eid));
-    const enemyAliveAfter = this.turnManager.enemyUnits.filter(u => u.alive && !u.isStatue).length;
-    const isFinalKill = thisStepKills && !hasMoreKills && (killedGeneral || enemyAliveAfter === 0);
-    // 连击五音阶（宫商角徵羽）递增：当前步为第 comboStep 次击杀
-    const hitSound = PIECE_HIT_SOUNDS[pieceType];
-    const comboRate = getPentatonicRate(this.comboStep);
-    if (thisStepKills) this.comboStep++;
-    // 命中音/称号/触觉/BGM 压低 均在首个命中瞬间（climax）触发，与屏震同步
-    this.effectPlayer.onStepClimax = () => {
-      if (hitSound) audio.play(hitSound, { rate: comboRate });
-      this.haptic(isFinalKill ? 18 : 8);
-      if (isFinalKill) audio.duckBgm();
-      this.showBonusTitle(step, pieceType);
-      if (thisStepKills) {
-        this.turnKillTypes.push(pieceType);
-        if (!this.turnTriggeredClassicCallout) {
-          const hasCannon = this.turnKillTypes.includes(PieceType.CANNON);
-          const hasHorse = this.turnKillTypes.some(pt => pt === PieceType.HORSE || pt === PieceType.HORSE_IRON);
-          const cannonCount = this.turnKillTypes.filter(pt => pt === PieceType.CANNON).length;
-          const chariotCount = this.turnKillTypes.filter(pt => pt === PieceType.CHARIOT || pt === PieceType.CHARIOT_TANK).length;
-          let classicKey = '';
-          if (hasCannon && hasHorse) classicKey = 'callout.horseCannon';
-          else if (cannonCount >= 2) classicKey = 'callout.doubleCannon';
-          else if (chariotCount >= 2) classicKey = 'callout.twinChariots';
-          if (classicKey) {
-            this.turnTriggeredClassicCallout = true;
-            this.lastVictoryCallout = t(classicKey);
-            this.showTitleDirectly(classicKey, -1, 1400);
-          }
+    const at = (p:Point) => this.pieceRenderer.getContainerAt(p.col,p.row);
+    const types = steps.map(s => s.playerPieceIndex===-1 ? PieceType.GENERAL :
+      s.playerPieceIndex===-2 ? PieceType.LOONG_PIECE :
+      this.turnManager.placed[s.playerPieceIndex]?.pieceType ?? PieceType.PAWN);
+    const generals = steps.map(s => s.targets.some(p=>p.eid && at(p)?.label===PieceType.GENERAL));
+    const last = steps.reduce((n,s,i)=>s.targets.some(p=>p.eid) ? i : n,-1);
+    const lastKill = generals[last] || !this.turnManager.enemyUnits.some(u=>u.alive && !u.isStatue) ? last : -1;
+    const guards = this.turnManager.enemyUnits.filter(u=>this.isRoyalGuardUnit({...u, alive:true})
+      && u.position && at(u.position)?.getChildByLabel('guard'));
+    const general = this.turnManager.enemyUnits.find(u=>u.pieceType===PieceType.GENERAL && u.position && at(u.position));
+    this.effectPlayer.playSteps(this.previewLayer, steps, types, onComplete, {
+      at, board:engineBridge.getBoardSize(), lastKill,
+      onCast: i => {
+        const step = steps[i];
+        at(step.origin)?.getChildByLabel('order-badge')?.destroy();
+        if (step.playerPieceIndex===-1) {
+          document.querySelector('.bonus-title-overlay')?.remove();
+          audio.duckBgm();
         }
-      }
-      if (killedGeneral) {
-        this.lastVictoryCallout = t('bonusKingslayer');
-        this.showTitleDirectly('bonus_kingslayer', 1500);
-      }
-    };
-    this.effectPlayer.playSteps(this.previewLayer, [step], [pieceType], () => {
-      this.effectPlayer.onStepClimax = null;
-      if (this.removeTl) { this.removeTl.kill(); this.removeTl = null; }
-      animateKills();
-      this.playStepResolve(idx + 1, steps, onComplete);
-    }, targetContainers, { isFinalKill });
+        audio.playBrush(types[i],step.playerPieceIndex===-1,getPentatonicRate(this.comboStep));
+      },
+      onLaunch: i => {
+        if (types[i]===PieceType.CANNON) audio.play('cannonFire');
+        if (types[i]===PieceType.CHARIOT) audio.play('hit-whoosh');
+      },
+      onHit: i => {
+        const step=steps[i], type=types[i], final=i===lastKill;
+        const kill=step.targets.some(p=>p.eid);
+        const meeting=step.playerPieceIndex===-1;
+        audio.play(step.targets.length || type===PieceType.LOONG_PIECE ? PIECE_HIT_SOUNDS[type] : 'hit-light',
+          {rate:final ? 1 : getPentatonicRate(this.comboStep)});
+        if (final) audio.duckBgm();
+        this.haptic(meeting ? 24 : final ? 18 : kill ? 7+Math.min(6,this.comboStep*3) : 4);
+        if (kill) this.comboStep++;
+        if (meeting) {
+          this.lastVictoryCallout=t('victoryKingsMeeting');
+        } else if (generals[i]) {
+          this.lastVictoryCallout=t('bonusKingslayer');
+          this.showTitleDirectly('bonus_kingslayer',1500,850);
+        } else if (kill && engineBridge.formationPar && steps.slice(0,i).some(prev=>
+            prev.playerPieceIndex>step.playerPieceIndex && prev.targets.some(p=>p.eid))) {
+          this.lastVictoryCallout=t('formation.relay');
+          this.showTitleDirectly('formation.relay',-1,650);
+        } else if (kill) this.showBonusTitle(step,type);
+      },
+      onRemove: (i,skipped) => {
+        const step=steps[i];
+        for (const p of step.targets) {
+          const id=p.eid ?? p.aid;
+          if (!id) continue;
+          if (!skipped) this.showScorePop(p.col,p.row,id);
+          this.pieceRenderer.removePiece(id);
+        }
+        if (step.playerPieceIndex===-2) {
+          const dragon=this.turnManager.placed.find(p=>p.position?.col===step.origin.col && p.position.row===step.origin.row);
+          if (dragon) this.pieceRenderer.removePiece(dragon.id);
+        }
+        if (general?.position && guards.length && !guards.some(g=>g.position && at(g.position))) {
+          const wrapper=at(general.position);
+          wrapper?.getChildByLabel('shield')?.destroy();
+          wrapper?.getChildByLabel('shield-badge')?.destroy({children:true});
+        }
+        if (this.animatingStormCharge!==null) {
+          this.animatingStormCharge+=step.targets.filter(p=>p.eid||p.aid).length;
+          if (!skipped) this.refreshHUD();
+        }
+      },
+    });
   }
 
   /** 移动端触觉反馈（无声环境/无振动设备自动忽略） */
   private haptic(ms: number): void {
     try { navigator.vibrate?.(ms); } catch { /* ignore */ }
   }
-
-  /**
-   * 击杀棋子淡出并移除。
-   * 若目标已被 effectPlayer 在命中阶段淡出（如碎墨主题 char_explode 把 alpha 降到 0），
-   * 则跳过重复 tween 直接移除，避免双重动画冲突/冗余。
-   */
-  private fadeOutKilledPiece(wrapper: Container, pieceId: string): void {
-    if (wrapper.alpha < 0.1) {
-      this.pieceRenderer.removePiece(pieceId);
-      return;
-    }
-    gsap.to(wrapper, { scale: 0, alpha: 0, duration: 0.3, ease: 'power2.in',
-      onComplete: () => { this.pieceRenderer.removePiece(pieceId); } });
-  }
-
-  // ═══════════════════════════════════════════════════════════════════
-  //  Bonus Title (大字称号)
-  // ═══════════════════════════════════════════════════════════════════
 
   /** Detect whether this step triggered a bonus, mirroring C++ resolve_all logic */
   private detectBonusForStep(step: ResolveStep, pieceType: PieceType): { bonusKey: string; score: number } | null {
@@ -2057,6 +2002,7 @@ export class GameScene {
         ${score >= 0 ? `<div class="bonus-title-score">${scoreText}</div>` : ''}
       </div>
     `;
+    document.querySelector('.bonus-title-overlay')?.remove();
     document.body.appendChild(titleEl);
     requestAnimationFrame(() => titleEl.classList.add('show'));
     setTimeout(() => {
@@ -2066,98 +2012,14 @@ export class GameScene {
     }, displayMs);
   }
 
-  /**
-   * 王见王双标题分时段：
-   * - 触发扫荡但未破城：仅显示 bonus_kings_meeting（1.0s）
-   * - 触发且破城：先 bonus_kings_meeting（1.0s），间隔 0.3s 后 victory_kings_meeting（1.5s）
-   */
-  private showKingsMeetingTitles(isFinalKill: boolean): void {
-    this.showTitleDirectly('bonus_kings_meeting', 500, KINGS_MEETING.TITLE_BONUS_DUR);
-    if (isFinalKill) {
-      setTimeout(() => {
-        this.showTitleDirectly('victory_kings_meeting', 1000, KINGS_MEETING.TITLE_VICTORY_DUR);
-      }, KINGS_MEETING.TITLE_BONUS_DUR + KINGS_MEETING.TITLE_GAP);
-    }
-  }
-
-  /**
-   * 帅的舍身编排：先微放大（顶上去）→ 强光过曝 → 碎裂飞散。
-   * 完成后直接 removePiece，避免 animateKills 重复处理。
-   */
-  private animateGeneralSacrifice(aid: string): void {
-    const wrapper = this.pieceRenderer.getContainer(aid);
-    if (!wrapper) return;
-    const origScale = wrapper.scale.x;
-    const pos = { x: wrapper.x, y: wrapper.y };
-
-    // Phase 1: 微放大（顶上去）
-    gsap.to(wrapper.scale, {
-      x: origScale * KINGS_MEETING.SACRIFICE_SCALE_UP,
-      y: origScale * KINGS_MEETING.SACRIFICE_SCALE_UP,
-      duration: KINGS_MEETING.SACRIFICE_SCALE_UP_DUR,
-      ease: 'back.out',
-    });
-
-    // Phase 2: 强光过曝（白色圆闪）
-    const flash = new Graphics();
-    flash.circle(0, 0, 30).fill({ color: 0xffffff, alpha: 0.9 });
-    flash.x = pos.x; flash.y = pos.y;
-    flash.blendMode = 'add';
-    this.previewLayer.addChild(flash);
-    gsap.to(flash, {
-      alpha: 0, scale: 2,
-      duration: KINGS_MEETING.SACRIFICE_FLASH_DUR,
-      ease: 'power2.out',
-      delay: KINGS_MEETING.SACRIFICE_SCALE_UP_DUR,
-      onComplete: () => { this.previewLayer.removeChild(flash); flash.destroy(); },
-    });
-
-    // Phase 3: 碎裂飞散（旋转 + 缩放为 0）
-    const shatterDelay = KINGS_MEETING.SACRIFICE_SCALE_UP_DUR + KINGS_MEETING.SACRIFICE_FLASH_DUR;
-    gsap.to(wrapper, {
-      rotation: Math.PI * 2,
-      alpha: 0,
-      duration: KINGS_MEETING.SACRIFICE_SHATTER_DUR,
-      ease: 'power2.in',
-      delay: shatterDelay,
-      onComplete: () => { this.pieceRenderer.removePiece(aid); },
-    });
-    gsap.to(wrapper.scale, {
-      x: 0, y: 0,
-      duration: KINGS_MEETING.SACRIFICE_SHATTER_DUR,
-      ease: 'power2.in',
-      delay: shatterDelay,
-    });
-
-    // 碎裂瞬间的粒子爆
-    const burst = new Graphics();
-    burst.circle(0, 0, 6).fill({ color: 0xffd700, alpha: 0.8 });
-    for (let i = 0; i < 8; i++) {
-      const angle = (i / 8) * Math.PI * 2;
-      const r = 4 + Math.random() * 4;
-      burst.circle(Math.cos(angle) * 20, Math.sin(angle) * 20, r)
-        .fill({ color: 0xffd700, alpha: 0.6 });
-    }
-    burst.x = pos.x; burst.y = pos.y;
-    burst.blendMode = 'add';
-    this.previewLayer.addChild(burst);
-    gsap.to(burst, {
-      alpha: 0, scale: 2,
-      duration: 0.4,
-      ease: 'power2.out',
-      delay: shatterDelay,
-      onComplete: () => { this.previewLayer.removeChild(burst); burst.destroy(); },
-    });
-  }
-
-  /** Show a golden title overlay for a triggered bonus */
   private showBonusTitle(step: ResolveStep, pieceType: PieceType): void {
     const bonus = this.detectBonusForStep(step, pieceType);
     if (!bonus) return;
 
     const titleEl = document.createElement('div');
     titleEl.className = 'bonus-title-overlay';
-    const name = t(this.bonusKeyToI18n(bonus.bonusKey));
+    const name = pieceType===PieceType.CANNON && step.targets.filter(p=>p.eid).length===4
+      ? t('bonusCannonFour') : t(this.bonusKeyToI18n(bonus.bonusKey));
     const scoreText = bonus.score >= 0 ? `+${bonus.score}` : `${bonus.score}`;
     titleEl.innerHTML = `
       <div class="bonus-title-card">
@@ -2165,6 +2027,7 @@ export class GameScene {
         <div class="bonus-title-score">${scoreText}</div>
       </div>
     `;
+    document.querySelector('.bonus-title-overlay')?.remove();
     document.body.appendChild(titleEl);
 
     // Trigger CSS animation
@@ -2175,7 +2038,7 @@ export class GameScene {
       titleEl.classList.remove('show');
       titleEl.classList.add('hide');
       setTimeout(() => titleEl.remove(), 500);
-    }, 1800);
+    }, 700);
   }
 
   private playStormSpawnEffects(spawns: { col: number; row: number }[], onComplete: () => void): void {
@@ -2437,118 +2300,6 @@ export class GameScene {
     }
   }
 
-  /**
-   * 王见王步骤编排：定位双王几何 → 判定终局 → 双标题分时段 → playKingsMeeting → 帅的舍身 → 收尾。
-   * onKillsComplete 用于在动效结束后清理所有目标 wrapper（enemy + ally）。
-   */
-  private playKingsMeetingStep(
-    step: ResolveStep,
-    onKillsComplete: () => void,
-    onComplete: () => void,
-  ): void {
-    // 1. 定位双王位置
-    // 玩家帅：在 step.targets 中找 aid（ally kill 标记）
-    const playerGenTarget = step.targets.find(t => t.aid);
-    // 敌方将：从 enemyUnits 中按 pieceType 查找（无论 alive 状态）
-    const enemyGen = this.turnManager.enemyUnits.find(u => u.pieceType === PieceType.GENERAL);
-
-    if (!playerGenTarget || !enemyGen || !enemyGen.position) {
-      // 兜底：几何信息缺失，退化为旧逻辑
-      this.ui.showToast(t('toast.kingsMeeting'), 1.5);
-      this.showTitleDirectly('bonus_kings_meeting', 500);
-      setTimeout(() => {
-        onKillsComplete();
-        onComplete();
-      }, 400);
-      return;
-    }
-
-    const playerGen = { col: playerGenTarget.col, row: playerGenTarget.row };
-    const enemyGenPos = { col: enemyGen.position.col, row: enemyGen.position.row };
-    const isVertical = playerGen.col === enemyGenPos.col;
-
-    // 2. 判定终局：敌将是否在击杀列表中（KM 触发最终一击）
-    const isKMFinalKill = step.targets.some(t =>
-      t.col === enemyGenPos.col && t.row === enemyGenPos.row && t.eid);
-
-    // 3. 准备敌目标列表（排除玩家帅的 ally kill）
-    const enemyTargets = step.targets.filter(t => t.eid);
-    const enemyTargetContainers: (Container | null)[] = enemyTargets.map(t =>
-      this.pieceRenderer.getContainer(t.eid!) ?? this.pieceRenderer.getContainerAt(t.col, t.row) ?? null);
-
-    // 4. toast 作为开头提示（与 climax 标题错开，不抢戏）
-    this.ui.showToast(t('toast.kingsMeeting'), 1.0);
-
-    // 5. climax 回调：在首命中时刻触发双标题分时段 + 命中音/触觉/BGM 压低
-    const audio = AudioManager.getInstance();
-    this.effectPlayer.onStepClimax = () => {
-      audio.play('hit-gong');           // 双王对峙用锣声，语义贴合
-      this.haptic(isKMFinalKill ? 20 : 12);
-      if (isKMFinalKill) audio.duckBgm();
-      this.showKingsMeetingTitles(isKMFinalKill);
-    };
-
-    // 6. 播放 KM 动效
-
-    this.effectPlayer.playKingsMeeting(
-      this.previewLayer,
-      {
-        playerGen,
-        enemyGen: enemyGenPos,
-        isVertical,
-        enemyTargets: enemyTargets.map(t => ({ col: t.col, row: t.row })),
-        enemyTargetContainers,
-        isFinalKill: isKMFinalKill,
-        onSacrifice: () => {
-          if (playerGenTarget.aid) this.animateGeneralSacrifice(playerGenTarget.aid);
-        },
-      },
-      () => {
-        this.effectPlayer.onStepClimax = null;
-        onKillsComplete();
-        this.refreshHUD();
-        onComplete();
-      },
-    );
-  }
-
-  private playLoongDescent(step: ResolveStep, onComplete: () => void): void {
-    const pos = logicalToScreen(step.origin.col, step.origin.row);
-    AudioManager.getInstance().play('loong-roar');
-    const tl = gsap.timeline({ onComplete });
-
-    // Full-screen gold flash
-    const flash = new Graphics();
-    flash.rect(0, 0, this.app.screen.width, this.app.screen.height)
-      .fill({ color: 0xffd700, alpha: 0.25 });
-    this.app.stage.addChild(flash);
-    tl.to(flash, { alpha: 0, duration: 0.15, ease: 'power2.out',
-      onComplete: () => { this.app.stage.removeChild(flash); flash.destroy(); }
-    }, 0);
-
-    // Loong column of light
-    const column = new Graphics();
-    column.rect(-6, -80, 12, 160).fill({ color: 0xffd700, alpha: 0.7 });
-    column.x = pos.x; column.y = pos.y;
-    this.loongFlameLayer.addChild(column);
-    column.scale.y = 1;
-    tl.to(column.scale, { y: 0, duration: 0.5, ease: 'power2.in' }, 0.1);
-    tl.to(column, { alpha: 0, duration: 0.5, ease: 'power2.in',
-      onComplete: () => { this.loongFlameLayer.removeChild(column); column.destroy(); }
-    }, 0.1);
-
-    // Expanding golden ring
-    const ring = new Graphics();
-    ring.circle(0, 0, 10).stroke({ width: 3, color: 0xffd700 });
-    ring.x = pos.x; ring.y = pos.y;
-    this.loongFlameLayer.addChild(ring);
-    tl.to(ring, { width: 200, height: 200, alpha: 0, duration: 0.6, ease: 'power3.out',
-      onComplete: () => { this.loongFlameLayer.removeChild(ring); ring.destroy(); }
-    }, 0.2);
-    // 瞬态局部冲击波（若环境不支持则静默降级为零效果）
-    playTransientShockwave(this.loongFlameLayer, this.boardLayer, pos.x, pos.y, 0.25);
-  }
-
   private showScorePop(col: number, row: number, eid: string): void {
     const pos = logicalToScreen(col, row);
     // R2：飘分取引擎类别增量（buildPerKillScores），不再硬编码 150/200/100/-30
@@ -2560,7 +2311,7 @@ export class GameScene {
     });
     txt.anchor.set(0.5); txt.x = pos.x; txt.y = pos.y - 10;
     this.pieceLayer.addChild(txt);
-    gsap.to(txt, { y: pos.y - 50, alpha: 0, duration: 1.2, ease: 'power2.out', onComplete: () => { txt.removeFromParent(); txt.destroy(); } });
+    gsap.to(txt, { y: this.effectPlayer.reduced ? txt.y : pos.y - 42, alpha: 0, duration: this.effectPlayer.reduced ? .18 : .55, ease: 'power2.out', onComplete: () => { txt.removeFromParent(); txt.destroy(); } });
     // 累计分按引擎类别增量推进；连击/星/额外奖励在回合末对齐（见 finishTurn）
     this.animScore += score;
     this.turnManager.score = this.animScore;
@@ -2573,11 +2324,10 @@ export class GameScene {
 
   async switchTheme(themeName: 'ink' | 'gold' | 'shatter'): Promise<void> {
     this.currentThemeId = themeName;
-    if (themeName === 'shatter') {
-      if (!this.shatterPool) this.shatterPool = new CharacterShatterPool();
-      if (!this.shatterPool.isReady()) await this.shatterPool.init(this.app.renderer);
-      this.effectPlayer.setShatterPool(this.shatterPool);
-    } else this.effectPlayer.setShatterPool(null);
+    // All palettes share the same traced icons and timings.
+    if (!this.shatterPool) this.shatterPool = new CharacterShatterPool();
+    if (!this.shatterPool.isReady()) await this.shatterPool.init(this.app.renderer);
+    this.effectPlayer.setShatterPool(this.shatterPool);
     if (themeName === 'ink') this.effectPlayer.setTheme(INK_THEME);
     else if (themeName === 'gold') this.effectPlayer.setTheme(GOLD_THEME);
     else this.effectPlayer.setTheme(SHATTER_THEME);
@@ -2666,7 +2416,7 @@ export class GameScene {
     const data: SettlementData = {
       level: this.currentLevel, piecesScore: tm.piecesScore, cityScore: tm.cityScore, statueScore: tm.statueScore, allyLostPenalty: tm.allyLostPenalty, comboGain: tm.comboGain, starBonus: tm.starBonus, maxKillsPerStep: tm.maxKillsPerStep, bonusScores: [...tm.bonusScores], levelMultiplier: tm.levelMultiplier, finalScore, totalScore, turnCount: tm.turnCount + (win ? 1 : 0), wagonCount: Math.floor(tm.provisionsBonus / 5), win, stars, totalStars, seal: sealData,
       dailyDate: this.dailyChallengeDate ?? undefined,
-      formationName: this.dailyChallengeDate ? undefined : (getFormationName(this.currentLevel) || undefined),
+      formationName: !engineBridge.formationPar ? undefined : (getFormationName(this.currentLevel) || undefined),
       callout: this.lastVictoryCallout || undefined,
     };
     if (win) {
@@ -2721,7 +2471,8 @@ export class GameScene {
     } else {
       // Engine LOSE triggers: force_defeat（弹尽粮绝投降）或无可落子位置
       AudioManager.getInstance().playDefeat();
-      const defeatReason = tm.recordPublishError === 'err.surrendered'
+      const defeatReason = engineBridge.turnLimit && tm.turnCount >= engineBridge.turnLimit
+        ? t('formation.timeout') : tm.recordPublishError === 'err.surrendered'
         ? t('defeat.reasonSurrendered')
         : t('defeat.reasonNoMove');
       if (!isReplay) {
@@ -2761,7 +2512,17 @@ export class GameScene {
   // ═══════════════════════════════════════════════════════════════════
 
   restart(): void { SaveManager.clearGameState(); this.cleanupScene(); void this.init(); }
-  private nextLevel(): void { this.dailyChallengeDate = null; SaveManager.clearGameState(); this.cleanupScene(); this.currentLevel++; SaveManager.save(this.currentLevel, this.turnManager.score); void this.init(); }
+  private nextLevel(): void {
+    this.dailyChallengeDate = null;
+    this.replaySeed = undefined;
+    this.replayConfig = undefined;
+    SaveManager.clearGameState();
+    this.cleanupScene();
+    this.currentLevel++;
+    if (this.currentLevel > CAMPAIGN_LEVEL_COUNT) this.campaignMode = false;
+    SaveManager.save(this.currentLevel, this.turnManager.score);
+    void this.init();
+  }
 
   private syncServerGold(): void {
     const hash = SaveManager.getHash();
@@ -2789,8 +2550,10 @@ export class GameScene {
       this.settledLoongSouls = this.turnManager?.loongSoulsCollectedThisGame ?? 0;
       engineBridge.platformSave();
     }
+    this.pendingResize=false;
     this.effectPlayer.destroy();
-    if (this.removeTl) { this.removeTl.kill(); this.removeTl = null; }
+    AudioManager.getInstance().restoreBgm();
+    document.querySelectorAll('.bonus-title-overlay').forEach(el=>el.remove());
     for (const t of this._flameTweens) t.kill();
     this._flameTweens = [];
     this._sacrificeWrappers.clear();
@@ -2799,11 +2562,16 @@ export class GameScene {
     this.loongLamp?.destroy();
     this.boardRenderer.destroy(); this.intersectionRenderer.destroy(); this.pieceRenderer.destroy();
     this.ui.destroy();
-    while (this.app.stage.children.length > 0) this.app.stage.removeChild(this.app.stage.children[0]);
-    // 清扫跨局孤儿 tween：上面只 kill 了已追踪的 removeTl/_flameTweens，
+    // Keep the application background. Only the six scene-owned layers are transient.
+    for (const layer of [this.boardLayer,this.forbiddenLayer,this.loongFlameLayer,
+        this.pieceLayer,this.intersectionLayer,this.previewLayer]) {
+      layer.destroy({children:true});
+    }
+    this.app.stage.removeAllListeners();
+    // 清扫跨局孤儿 tween：上面只 kill 了已追踪的 _flameTweens，
     // 散落的短 tween（飘字、棋子缩放、灵魂飞行等）若仍在飞行不会被回收，跨局堆积推高每帧渲染成本。
     gsap.globalTimeline.getChildren(false).forEach(c => c.kill());
-    renderNow(); // 清空舞台后立即补帧，避免主菜单下残留最后一帧棋盘
+    renderNow();
     this.intersectionRenderer = new IntersectionRenderer(); this.pieceRenderer = new PieceRenderer(); this.boardRenderer = new BoardRenderer();
     this.boardLayer = new Container(); this.forbiddenLayer = new Container(); this.loongFlameLayer = new Container(); this.pieceLayer = new Container(); this.intersectionLayer = new Container(); this.previewLayer = new Container();
     this.isAnimating = false;
@@ -2823,7 +2591,11 @@ export class GameScene {
   //  Resize
   // ═══════════════════════════════════════════════════════════════════
 
+  private pendingResize = false;
   private onResize(): void {
+    // Preserve live wrappers and screen coordinates until the hit timeline finishes.
+    if (this.isAnimating) { this.pendingResize = true; return; }
+    this.pendingResize = false;
     const cw = window.innerWidth, ch = window.innerHeight;
     this.app.stage.hitArea = this.app.screen;
     if (this.turnManager) {
@@ -2839,6 +2611,13 @@ export class GameScene {
     this.refreshUI();
     if (this.turnManager && this.turnManager.phase === GamePhase.PLACE_PIECE) {
       const validPoints = this.turnManager.getValidPlacements(); this.intersectionRenderer.showValidPlacements(validPoints);
+      const aim = this.activeTouchTarget;
+      if (aim) {
+        const valid=validPoints.some(p=>p.col===aim.col && p.row===aim.row);
+        const pos=logicalToScreen(aim.col,aim.row);
+        this.intersectionRenderer.showReticle(aim.col,aim.row,pos.x,pos.y,valid);
+        this.updatePlacementPreview(aim.col,aim.row,valid);
+      }
       for (const p of this.turnManager.placed) { if (p.position) this.intersectionRenderer.addSkillRange(p.id, p.skill.getAttackRange(p.position!)); }
     }
     renderNow();
