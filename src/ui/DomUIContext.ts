@@ -30,6 +30,7 @@ export interface DomUIHost {
   readonly onUndoPlacement: (() => void) | null;
   readonly onSkipTurn: (() => void) | null;
   readonly onDailyChallenge: (() => void) | null;
+  readonly onMakerOpen?: (() => void) | null;
   readonly onCopyChallengeLink: (() => void) | null;
   readonly onRestart: (() => void) | null;
   readonly onMenu: (() => void) | null;

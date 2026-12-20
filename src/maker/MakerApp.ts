@@ -118,8 +118,10 @@ export class MakerApp {
   private elToast = document.getElementById('maker-toast')!;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private muted = false;
+  private onExitToLobby?: () => void;
 
-  constructor(app: Application) {
+  constructor(app: Application, opts?: { onExitToLobby?: () => void }) {
+    this.onExitToLobby = opts?.onExitToLobby;
     this.scene = new MakerScene(app, {
       onPuzzleEdited: (next) => this.handlePuzzleEdited(next),
       onBattleStateChanged: (info) => {
@@ -169,6 +171,30 @@ export class MakerApp {
 
   resize(): void {
     this.scene.resize();
+  }
+
+  activate(fromSearch?: string): void {
+    this.scene.setActive(true);
+    if (fromSearch !== undefined) {
+      const parsed = parseChallengeSearch(fromSearch);
+      if (parsed && parsed.ok) {
+        this.puzzle = clonePuzzle(parsed.data.puzzle);
+        this.challengeAuthor = parsed.data.author;
+        this.challengeFriendResult = parsed.data.friendResult;
+        this.enterChallengeMode();
+        if (parsed.data.friendResult) {
+          this.showFriendResultModal(parsed.data.friendResult);
+        }
+        return;
+      }
+    }
+    this.resize();
+    this.renderAllUI();
+  }
+
+  deactivate(): void {
+    this.closeModal();
+    this.scene.setActive(false);
   }
 
   // ── Web Worker Setup ───────────────────────────────────────────────
@@ -379,6 +405,7 @@ export class MakerApp {
 
     this.elTop.innerHTML = `
       <div class="top-left">
+        ${this.onExitToLobby ? `<button type="button" class="icon-btn home-btn" data-act="go-home" aria-label="${mt('btn.home')}" title="${mt('btn.home')}">🏠</button>` : ''}
         <span class="app-brand">${mt('app.title')}</span>
         <span class="mode-pill ${badgeClass}" data-testid="mode-pill">${mt(`mode.${this.mode}`)}</span>
       </div>
@@ -394,6 +421,7 @@ export class MakerApp {
       </div>
     `;
 
+    this.elTop.querySelector('[data-act="go-home"]')?.addEventListener('click', () => this.onExitToLobby?.());
     this.elTop.querySelector('[data-act="sub-tweak"]')?.addEventListener('click', () => this.switchEditSubMode('tweak'));
     this.elTop.querySelector('[data-act="sub-free"]')?.addEventListener('click', () => this.switchEditSubMode('free'));
     this.elTop.querySelector('[data-act="toggle-sound"]')?.addEventListener('click', () => {
@@ -752,6 +780,7 @@ export class MakerApp {
         <div class="modal-actions">
           <button type="button" class="primary-btn glow full" data-act="counter-from-result">${mt('btn.counterChallenge')}</button>
           <button type="button" class="secondary-btn full" data-act="play-from-result">${mt('result.playBoard')}</button>
+          ${this.onExitToLobby ? `<button type="button" class="ghost-btn full" data-act="home-from-result">${mt('btn.home')}</button>` : ''}
         </div>
       </div>
     `);
@@ -761,6 +790,9 @@ export class MakerApp {
     });
     this.elModal.querySelector('[data-act="play-from-result"]')?.addEventListener('click', () => {
       this.closeModal();
+    });
+    this.elModal.querySelector('[data-act="home-from-result"]')?.addEventListener('click', () => {
+      this.onExitToLobby?.();
     });
   }
 

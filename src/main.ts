@@ -7,6 +7,8 @@ import { StartupLoaderView } from './loading/StartupLoaderView';
 import { createStartupTasks, type StartupResources } from './loading/startupTasks';
 import './ui/index.css';
 import './ui/startup.css';
+import './maker/maker.css';
+import { MakerApp } from './maker/MakerApp';
 import { initVersionWatermark } from './utils/versionWatermark';
 import { initRenderLoop, renderNow, RES_KEY } from './utils/renderLoop';
 
@@ -97,8 +99,46 @@ function mountGame(app: Application): void {
   app.stage.addChildAt(bgSprite, 0);
 
   const game = new GameScene(app);
-  game.start();
   (window as any).__game = game;
+
+  const makerShell = document.getElementById('maker-shell');
+  const formalPanels = ['ui-hud', 'ui-hand', 'ui-buttons'].map((id) => document.getElementById(id));
+  let maker: MakerApp | null = null;
+  let inMaker = false;
+
+  const exitMakerToLobby = () => {
+    inMaker = false;
+    maker?.deactivate();
+    makerShell?.classList.add('hidden');
+    for (const el of formalPanels) el?.classList.remove('hidden');
+    if (window.location.search.includes('p=')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    game.showLobby();
+    renderNow();
+  };
+
+  const enterMakerMode = (initialSearch?: string) => {
+    inMaker = true;
+    game.hideLobby();
+    for (const el of formalPanels) el?.classList.add('hidden');
+    makerShell?.classList.remove('hidden');
+    if (!maker) {
+      maker = new MakerApp(app, { onExitToLobby: exitMakerToLobby });
+    } else {
+      maker.activate(initialSearch);
+    }
+    renderNow();
+  };
+
+  game.setOnMakerOpen(() => enterMakerMode());
+
+  const hasMakerParam = new URLSearchParams(window.location.search).has('p');
+  if (hasMakerParam) {
+    enterMakerMode(window.location.search);
+  } else {
+    game.start();
+  }
   renderNow(); // 首帧：背景渐变（棋盘由 init → refreshUI 补帧）
 
   initRenderLoop(app);
@@ -116,6 +156,7 @@ function mountGame(app: Application): void {
     bgSprite.destroy();
     bgSprite = createBackground(cw, ch);
     app.stage.addChildAt(bgSprite, 0);
+    if (inMaker) maker?.resize();
     renderNow();
   });
 

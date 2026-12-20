@@ -1,4 +1,5 @@
-import { Application, Container, Graphics } from 'pixi.js';
+import { Application, Container, Graphics, Text } from 'pixi.js';
+import { CONFIG } from '../config';
 import gsap from 'gsap';
 import { Camp, GamePhase, GameResult, PieceType, type Point, type ResolveStep } from '../core/types';
 import { BoardRenderer } from '../renderers/BoardRenderer';
@@ -82,6 +83,7 @@ export class MakerScene {
 
   private tm: WasmTurnManager | null = null;
   private isAnimating = false;
+  private inputEnabled = true;
   private hoverPoint: Point | null = null;
   private battleTurnsUsed = 0;
   private battlePiecesUsed = 0;
@@ -113,6 +115,20 @@ export class MakerScene {
     this.intersectionRenderer.clearEnemyThreat();
     this.intersectionRenderer.showValidPlacements([]);
     this.intersectionRenderer.showFormationDangerPoints([]);
+  }
+
+  setActive(active: boolean): void {
+    this.inputEnabled = active;
+    this.rootLayer.visible = active;
+    if (!active) {
+      this.stopAnimations();
+      this.hoverPoint = null;
+      this.draggingEditUnit = null;
+      this.selectedEditUnit = null;
+      this.clearAllIntersections();
+      document.querySelectorAll('.bonus-title-overlay').forEach((el) => el.remove());
+    }
+    renderNow();
   }
 
   setEditSubMode(sub: EditSubMode): void {
@@ -376,7 +392,74 @@ export class MakerScene {
     for (const u of allUnits) {
       this.pieceRenderer.addPiece(u);
     }
+    this.refreshOrderBadges();
     renderNow();
+  }
+
+  private refreshOrderBadges(): void {
+    if (!this.tm) return;
+    this.tm.placed.forEach((p, i) => {
+      const wrapper = this.pieceRenderer.getContainer(p.id);
+      if (!wrapper) return;
+      const old = wrapper.getChildByLabel?.('order-badge');
+      if (old) { old.removeFromParent(); old.destroy(); }
+      const badge = new Container();
+      badge.label = 'order-badge';
+      const gfx = new Graphics();
+      gfx.circle(0, 0, 9).fill({ color: 0xffd700 }).stroke({ width: 1, color: 0xffffff, alpha: 0.55 });
+      badge.addChild(gfx);
+      const txt = new Text({
+        text: `${i + 1}`,
+        style: { fontSize: 10, fill: 0x000000, fontFamily: 'Arial', fontWeight: '700' },
+      });
+      txt.anchor.set(0.5);
+      badge.addChild(txt);
+      badge.x = Layout.pieceRadius * 0.68;
+      badge.y = -Layout.pieceRadius * 0.68;
+      wrapper.addChild(badge);
+    });
+  }
+
+  private haptic(ms: number): void {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(ms);
+      }
+    } catch { /* ignore */ }
+  }
+
+  private showInterceptPop(col: number, row: number): void {
+    const pos = logicalToScreen(col, row);
+    const isEn = document.documentElement.lang === 'en';
+    const txt = new Text({
+      text: isEn ? 'Blocked!' : '拦截!',
+      style: { fontSize: 15, fill: CONFIG.COLORS.THREAT_LINE, fontFamily: 'Arial', fontWeight: 'bold', stroke: { color: 0x16090a, width: 3 } },
+    });
+    txt.anchor.set(0.5);
+    txt.x = pos.x;
+    txt.y = pos.y - 8;
+    this.fxLayer.addChild(txt);
+    gsap.to(txt, {
+      y: this.effectPlayer.reduced ? txt.y : pos.y - 34,
+      alpha: 0,
+      duration: this.effectPlayer.reduced ? 0.16 : 0.48,
+      ease: 'power2.out',
+      onComplete: () => { txt.removeFromParent(); txt.destroy(); },
+    });
+  }
+
+  private showCalloutTitle(label: string, holdMs = 680): void {
+    document.querySelectorAll('.bonus-title-overlay').forEach((el) => el.remove());
+    const el = document.createElement('div');
+    el.className = 'bonus-title-overlay';
+    el.innerHTML = `<div class="bonus-title-card"><div class="bonus-title-name">${label}</div></div>`;
+    document.body.appendChild(el);
+    requestAnimationFrame(() => el.classList.add('show'));
+    window.setTimeout(() => {
+      el.classList.remove('show');
+      el.classList.add('hide');
+      window.setTimeout(() => el.remove(), 520);
+    }, holdMs);
   }
 
   selectHandIndex(index: number): void {
@@ -391,6 +474,7 @@ export class MakerScene {
       if (this.tm.phase === GamePhase.PLACE_PIECE) this.tm.phase = GamePhase.SELECT_HAND;
       this.tm.selectHand(index);
     }
+    this.refreshOrderBadges();
     this.hoverPoint = null;
     this.refreshBattleHighlights();
     this.emitBattleState();
@@ -403,6 +487,7 @@ export class MakerScene {
       if (last) this.pieceRenderer.removePiece(last.id);
       AudioManager.getInstance().play('place');
     }
+    this.refreshOrderBadges();
     this.hoverPoint = null;
     if (this.tm.selectedHandIndex < 0 && this.tm.hand.length > 0) {
       this.tm.selectHand(0);
@@ -434,6 +519,12 @@ export class MakerScene {
     const lastKillIdx = steps.reduce((acc, s, i) => (s.targets.some((t) => t.eid) ? i : acc), -1);
     let combo = 0;
 
+    const audio = AudioManager.getInstance();
+    const isEn = document.documentElement.lang === 'en';
+    const generals = steps.map((s) =>
+      s.targets.some((t) => t.eid && this.tm?.enemyUnits.find((u) => u.id === t.eid)?.pieceType === PieceType.GENERAL),
+    );
+
     await new Promise<void>((resolve) => {
       this.effectPlayer.playSteps(
         this.fxLayer,
@@ -445,15 +536,56 @@ export class MakerScene {
           lastKill: lastKillIdx,
           at: (pt) => this.pieceRenderer.getContainerAt(pt.col, pt.row),
           onCast: (idx) => {
+            const step = steps[idx];
             const st = stepTypes[idx];
-            const sound = PIECE_HIT_SOUNDS[st] ?? 'hit-light';
-            AudioManager.getInstance().play(sound, { rate: getPentatonicRate(combo) });
+            this.pieceRenderer.getContainerAt(step.origin.col, step.origin.row)?.getChildByLabel('order-badge')?.destroy();
+            if (step.playerPieceIndex === -1) {
+              document.querySelectorAll('.bonus-title-overlay').forEach((el) => el.remove());
+              audio.duckBgm();
+            }
+            audio.playBrush(st, step.playerPieceIndex === -1, step.enemyInterceptType ? 0.85 : getPentatonicRate(combo));
+          },
+          onLaunch: (idx) => {
+            const st = stepTypes[idx];
+            if (st === PieceType.CANNON) audio.play('cannonFire');
+            if (st === PieceType.CHARIOT) audio.play('hit-whoosh');
           },
           onHit: (idx) => {
-            const s = steps[idx];
-            if (s.targets.some((t) => t.eid)) {
-              combo++;
-              AudioManager.getInstance().play('eliminate', { rate: getPentatonicRate(combo) });
+            const step = steps[idx];
+            const st = stepTypes[idx];
+            const final = idx === lastKillIdx;
+            if (step.enemyInterceptType) {
+              audio.play(PIECE_HIT_SOUNDS[st] ?? 'hit-light', { rate: 0.92 });
+              this.haptic(6);
+              const victimPos = step.targets[0];
+              if (victimPos) this.showInterceptPop(victimPos.col, victimPos.row);
+              return;
+            }
+            const kills = step.targets.filter((t) => t.eid).length;
+            const kill = kills > 0;
+            const meeting = step.playerPieceIndex === -1;
+            audio.play(step.targets.length ? (PIECE_HIT_SOUNDS[st] ?? 'hit-light') : 'hit-light', {
+              rate: final ? 1 : getPentatonicRate(combo),
+            });
+            if (kill) audio.play('eliminate', { rate: final ? 1 : getPentatonicRate(combo) });
+            if (final) audio.duckBgm();
+            this.haptic(meeting ? 24 : final ? 18 : kill ? 7 + Math.min(6, combo * 3) : 4);
+            if (kill) combo++;
+
+            if (meeting) {
+              this.showCalloutTitle(isEn ? 'Kings Face-Off!' : '将帅照面', 850);
+            } else if (generals[idx]) {
+              this.showCalloutTitle(isEn ? 'Kingslayer!' : '斩首破局', 820);
+            } else if (kill && steps.slice(0, idx).some((prev) =>
+              prev.playerPieceIndex >= 0 && prev.playerPieceIndex > step.playerPieceIndex && prev.targets.some((t) => t.eid),
+            )) {
+              this.showCalloutTitle(isEn ? 'Relay Strike!' : '接力破阵', 680);
+            } else if (kills >= 4) {
+              this.showCalloutTitle(isEn ? 'Quad Sweep!' : '四杀清场', 720);
+            } else if (kills === 3) {
+              this.showCalloutTitle(isEn ? 'Triple Strike!' : '三连破阵', 680);
+            } else if (kills === 2) {
+              this.showCalloutTitle(isEn ? 'Double Strike!' : '一子双杀', 620);
             }
           },
           onRemove: (idx) => {
@@ -506,6 +638,7 @@ export class MakerScene {
         if (this.tm.selectedHandIndex < 0 && this.tm.hand.length > 0) {
           this.tm.selectHand(0);
         }
+        this.refreshOrderBadges();
         this.refreshBattleHighlights();
         this.emitBattleState();
       }
@@ -538,6 +671,7 @@ export class MakerScene {
       this.tm.selectedHandIndex = -1;
     }
 
+    this.refreshOrderBadges();
     this.hoverPoint = null;
     this.refreshBattleHighlights();
     this.emitBattleState();
@@ -613,7 +747,7 @@ export class MakerScene {
     };
 
     canvas.addEventListener('pointerdown', (ev: PointerEvent) => {
-      if (!this.puzzle || this.isAnimating) return;
+      if (!this.inputEnabled || !this.puzzle || this.isAnimating) return;
       const { x, y } = getCanvasXY(ev);
       const pt = (screenToLogicalMagnetic(x, y)?.point ?? null) ?? screenToLogical(x, y);
 
@@ -657,7 +791,7 @@ export class MakerScene {
     });
 
     canvas.addEventListener('pointermove', (ev: PointerEvent) => {
-      if (!this.puzzle || this.isAnimating) return;
+      if (!this.inputEnabled || !this.puzzle || this.isAnimating) return;
       const { x, y } = getCanvasXY(ev);
 
       if (this.mode === 'edit') {

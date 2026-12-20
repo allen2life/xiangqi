@@ -45,6 +45,7 @@ export class DomUI implements UIBridge {
   onUndoPlacement: (() => void) | null = null;
   onSkipTurn: (() => void) | null = null;
   onDailyChallenge: (() => void) | null = null;
+  onMakerOpen: (() => void) | null = null;
   onCopyChallengeLink: (() => void) | null = null;
   onRestart: (() => void) | null = null;
   onMenu: (() => void) | null = null;
@@ -94,6 +95,7 @@ export class DomUI implements UIBridge {
       get onUndoPlacement() { return this.onUndoPlacement; },
       get onSkipTurn() { return this.onSkipTurn; },
       get onDailyChallenge() { return this.onDailyChallenge; },
+      get onMakerOpen() { return this.onMakerOpen; },
       get onCopyChallengeLink() { return this.onCopyChallengeLink; },
       get onRestart() { return this.onRestart; },
       get onMenu() { return this.onMenu; },

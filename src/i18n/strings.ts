@@ -72,6 +72,8 @@ export const STRINGS: StringMap = {
   'start.btnDailyChallenge': ['每日一盘 · 全球同局', 'Daily puzzle'],
   'start.dailySub': ['{date} 全球同副残局', '{date} · UTC'],
   'start.dailyDone': ['今日已破 {stars} · {score}分', 'Cleared {stars} · {score} pts'],
+  'start.btnMaker': ['你布阵，我来破', 'Set the Trap'],
+  'start.makerSub': ['自创残局 · 发给好友破阵', 'Design traps · Challenge friends'],
   'daily.copyBtn': ['📋 复制每日战绩', '📋 Share Daily Result'],
   'daily.copied': ['每日战绩已复制，快发给好友比比！', 'Daily result copied to clipboard!'],
   'daily.levelTag': ['每日一盘 · {date}', 'Daily · {date}'],

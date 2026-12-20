@@ -260,6 +260,19 @@ export class GameScene {
     return false;
   }
 
+  setOnMakerOpen(cb: () => void): void {
+    this.ui.onMakerOpen = cb;
+  }
+
+  hideLobby(): void {
+    this.ui.hideStartMenu();
+  }
+
+  showLobby(): void {
+    this.visited = true;
+    this.start();
+  }
+
   start(): void {
     SaveManager.selectSlot('campaign');
     const newPlayer = !SaveManager.hasHash() && !SaveManager.hasRawSaveState() && SaveManager.getMaxLevel() === 0;

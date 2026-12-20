@@ -58,6 +58,7 @@ export default defineConfig(({ mode }) => ({
     __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
   },
   base: './',
+  worker: { format: 'es' },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),

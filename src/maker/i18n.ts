@@ -29,6 +29,7 @@ const STRINGS: Record<MakerLang, Record<string, string>> = {
     'btn.startFresh': '新建棋题',
     'btn.close': '关闭',
     'btn.sound': '音效',
+    'btn.home': '主界面',
     'btn.lang': 'EN',
 
     'hint.editTweak': '点按或拖动敌子，微调 1～2 枚即可造出新题',
@@ -148,6 +149,7 @@ const STRINGS: Record<MakerLang, Record<string, string>> = {
     'btn.startFresh': 'New Puzzle',
     'btn.close': 'Close',
     'btn.sound': 'Sound',
+    'btn.home': 'Home',
     'btn.lang': '中文',
 
     'hint.editTweak': 'Tap or drag any enemy piece — tweak 1–2 pieces to craft a fresh puzzle',

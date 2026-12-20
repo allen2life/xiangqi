@@ -116,6 +116,19 @@ export class StartMenuController {
               <button class="lobby-daily-cal-btn" id="btn-daily-calendar" type="button" title="${t('daily.calTitle')}">🗓</button>
             </div>
 
+            <div class="lobby-daily-row">
+              <button class="lobby-daily-btn" id="btn-maker-mode" type="button" data-testid="btn-maker-mode">
+                <div class="lobby-daily-left">
+                  <span class="sub-btn-icon">♟️</span>
+                  <div>
+                    <div class="lobby-daily-title">${t('start.btnMaker')}</div>
+                    <div class="lobby-daily-sub">${t('start.makerSub')}</div>
+                  </div>
+                </div>
+                <span>▶</span>
+              </button>
+            </div>
+
             <div class="lobby-sub-actions">
               <button class="lobby-sub-btn" id="btn-endless-ladder" ${maxLevel < 5 ? 'disabled' : ''}>
                 <span class="sub-btn-text">${maxLevel < 5 ? t('v1.locked') : t('v1.endless', { level: endlessLevel })}</span>
@@ -165,6 +178,9 @@ export class StartMenuController {
     document.getElementById('btn-new-game')!.addEventListener('click', () => {
       if (finished) this.showLevelSelect(onStart);
       else onStart(debug(), targetLevel, true);
+    });
+    document.getElementById('btn-maker-mode')?.addEventListener('click', () => {
+      this.ctx.host.onMakerOpen?.();
     });
     document.getElementById('btn-daily-challenge')?.addEventListener('click', () => {
       this.ctx.host.onDailyChallenge?.();

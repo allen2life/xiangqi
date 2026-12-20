@@ -117,6 +117,7 @@ export interface UIBridge {
   onUndoPlacement: (() => void) | null;
   onSkipTurn: (() => void) | null;
   onDailyChallenge: (() => void) | null;
+  onMakerOpen?: (() => void) | null;
   onCopyChallengeLink: (() => void) | null;
   onRestart: (() => void) | null;
   onMenu: (() => void) | null;
