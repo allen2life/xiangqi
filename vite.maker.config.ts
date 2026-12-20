@@ -41,6 +41,25 @@ function makerRuntimeAssets(): Plugin {
           source: readFileSync(path.join(pub, fileName)),
         });
       }
+      // Emit a self-unregistering sw.js so browsers that previously visited the
+      // formal game PWA on the same domain automatically purge stale caches.
+      this.emitFile({
+        type: 'asset',
+        fileName: 'sw.js',
+        source: [
+          "self.addEventListener('install', () => self.skipWaiting());",
+          "self.addEventListener('activate', (event) => {",
+          '  event.waitUntil(',
+          '    caches.keys()',
+          '      .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))',
+          '      .then(() => self.registration.unregister())',
+          '      .then(() => self.clients.matchAll({ type: "window" }))',
+          '      .then((clients) => { for (const c of clients) c.navigate(c.url); }),',
+          '  );',
+          '});',
+          '',
+        ].join('\n'),
+      });
     },
   };
 }
