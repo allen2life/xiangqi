@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import { mt } from './i18n';
+import { getMakerLang, mt } from './i18n';
 import type { AuthorRecord, MakerEnemyKind, MakerHandKind, PuzzleSpec } from './types';
 
 const ENEMY_CHAR: Record<MakerEnemyKind, string> = {
@@ -142,51 +142,79 @@ export async function renderPuzzleShareCard(
     ctx.fillText(ENEMY_CHAR[e.type] ?? '卒', x, y + 2);
   }
 
-  // Hand preview strip + QR footer
+  // Hand preview strip + compact corner QR footer
+  const isEn = getMakerLang() === 'en';
   const footerY = 740;
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
-  ctx.font = '600 18px "Noto Sans SC", system-ui, sans-serif';
-  ctx.fillText(`${mt('hint.handPrefix')} (${puzzle.maxPieces}/${puzzle.maxTurns})`, 64, footerY + 28);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.font = '600 18px "Inter", "Noto Sans SC", system-ui, sans-serif';
+  const ruleSummary = isEn
+    ? `${mt('hint.handPrefix')} · ${puzzle.maxPieces} pcs / ${puzzle.maxTurns} turn · ${puzzle.cols}×${puzzle.rows}`
+    : `${mt('hint.handPrefix')} · 限 ${puzzle.maxPieces} 子 / ${puzzle.maxTurns} 回合 · ${puzzle.cols}×${puzzle.rows}`;
+  ctx.fillText(ruleSummary, 60, footerY + 28);
 
-  puzzle.hand.slice(0, 3).forEach((h, i) => {
-    const x = 92 + i * 74;
-    const y = footerY + 84;
+  const visibleHand = puzzle.hand.slice(0, 6);
+  const chipGap = visibleHand.length > 4 ? 62 : 70;
+  const chipR = visibleHand.length > 4 ? 24 : 26;
+  visibleHand.forEach((h, i) => {
+    const x = 86 + i * chipGap;
+    const y = footerY + 80;
     ctx.fillStyle = '#8b1e24';
     ctx.strokeStyle = '#f5d061';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(x, y, 28, 0, Math.PI * 2);
+    ctx.arc(x, y, chipR, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#ffe8a3';
-    ctx.font = '700 28px "STKaiti", "Noto Serif SC", serif';
+    ctx.font = `700 ${chipR}px "STKaiti", "Noto Serif SC", serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(HAND_CHAR[h] ?? '兵', x, y + 2);
+    if (isEn) {
+      ctx.fillStyle = 'rgba(248, 235, 202, 0.85)';
+      ctx.font = '600 11px "Inter", system-ui, sans-serif';
+      ctx.fillText(mt(`piece.${h}`), x, y + chipR + 14);
+    }
   });
 
   if (author) {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#f5d061';
-    ctx.font = '600 20px "Noto Sans SC", system-ui, sans-serif';
-    ctx.fillText(
-      `${'★'.repeat(author.stars)} · ${author.pieces}${mt('stat.pieces')} · ${author.turns}${mt('stat.turns')} · ${author.score}`,
-      64,
-      footerY + 158,
-    );
+    ctx.font = '600 19px "Inter", "Noto Sans SC", system-ui, sans-serif';
+    const statLine = isEn
+      ? `${'★'.repeat(author.stars)} · ${author.pieces} pcs · ${author.turns} turn · ${author.score} pts`
+      : `${'★'.repeat(author.stars)} · ${author.pieces}${mt('stat.pieces')} · ${author.turns}${mt('stat.turns')} · ${author.score}分`;
+    ctx.fillText(statLine, 60, footerY + 158);
   }
 
-  // QR code on bottom-right
+  // Subtle English piece legend line for overseas players
+  if (isEn) {
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = 'rgba(232, 226, 214, 0.56)';
+    ctx.font = '500 12px "Inter", system-ui, sans-serif';
+    ctx.fillText('車 Chariot · 馬 Horse · 炮 Cannon · 兵/卒 Pawn · 象 Elephant · 士 Advisor · 將 General', 60, footerY + 194);
+  }
+
+  // Unobtrusive corner QR code on bottom-right
+  const qrSize = 136;
+  const qrX = W - qrSize - 58;
+  const qrY = footerY + 26;
   const qrCanvas = document.createElement('canvas');
   await QRCode.toCanvas(qrCanvas, shareUrl, {
-    width: 176,
+    width: qrSize,
     margin: 1,
     color: { dark: '#141726', light: '#f8f4ea' },
   });
-  ctx.drawImage(qrCanvas, W - 240, footerY + 12, 176, 176);
+  ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
+  ctx.fillStyle = 'rgba(232, 226, 214, 0.62)';
+  ctx.font = '600 11px "Inter", "Noto Sans SC", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(isEn ? 'Scan to Play' : '扫码破阵', qrX + qrSize / 2, qrY + qrSize + 18);
 
   return canvas.toDataURL('image/png');
 }

@@ -43,7 +43,7 @@ function testMoveSequence(
 /** Get unique ordered pairs of hand piece types available in the starting hand. */
 function getUniqueOrderedPairs(hand: MakerHandKind[]): [MakerHandKind, MakerHandKind][] {
   const counts = new Map<MakerHandKind, number>();
-  for (const h of hand.slice(0, 3)) {
+  for (const h of hand.slice(0, 6)) {
     counts.set(h, (counts.get(h) ?? 0) + 1);
   }
   const types = Array.from(counts.keys());
@@ -107,8 +107,8 @@ export function analyzePuzzleWithEngine(
     };
   }
 
-  // 1. Collect legal positions for each unique piece type in starting hand (3 cards)
-  const startHand = puzzle.hand.slice(0, 3);
+  // 1. Collect legal positions for each unique piece type in starting hand (up to 6 cards)
+  const startHand = puzzle.hand.slice(0, 6);
   const uniqueTypes = Array.from(new Set(startHand));
   const positionsByType = new Map<MakerHandKind, { col: number; row: number; hits: number }[]>();
 

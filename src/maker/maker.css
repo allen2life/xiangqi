@@ -300,6 +300,86 @@ canvas#pixi-canvas {
   border-radius: 999px;
 }
 
+#maker-shell .hand-chip-btn {
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.4;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+#maker-shell .hand-chip-btn:hover {
+  background: rgba(245, 208, 97, 0.22);
+  border-color: rgba(245, 208, 97, 0.65);
+}
+
+/* Rules Config Modal */
+#maker-shell .rules-modal { gap: 14px; }
+.rule-section { display: flex; flex-direction: column; gap: 8px; }
+.rule-label { font-size: 12px; color: var(--text-dim); font-weight: 600; }
+.rule-seg-row { display: flex; gap: 6px; }
+#maker-shell .rule-seg {
+  flex: 1;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+#maker-shell .rule-seg.active {
+  background: var(--gold);
+  color: #161822;
+  border-color: var(--gold);
+}
+.rule-hand-list { display: flex; flex-wrap: wrap; gap: 8px; min-height: 36px; }
+#maker-shell .rule-hand-chip {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1.5px solid #d4af37;
+  background: radial-gradient(circle at 32% 28%, #d44b39 0%, #842318 100%);
+  color: #ffe8a3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.rule-hand-char { font-family: 'STKaiti', 'Noto Serif SC', serif; font-size: 17px; font-weight: 700; }
+.rule-hand-x {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #141726;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  font-size: 10px;
+  line-height: 13px;
+  color: #fca5a5;
+}
+.rule-add-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+#maker-shell .rule-add-chip { padding: 4px 8px; border-radius: 9px; font-size: 11px; }
+#maker-shell .rule-add-chip:disabled { opacity: 0.4; cursor: not-allowed; }
+.rule-counters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.rule-counter { display: flex; flex-direction: column; gap: 6px; }
+.stepper { display: flex; align-items: center; justify-content: space-between; gap: 6px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 4px 6px; }
+#maker-shell .step-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  background: rgba(212, 175, 55, 0.12);
+  color: var(--gold);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+#maker-shell .step-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.step-val { font-size: 16px; font-weight: 700; color: var(--text); }
+
 .bench-row {
   display: flex;
   flex-wrap: wrap;
@@ -338,9 +418,15 @@ canvas#pixi-canvas {
 
 #maker-shell .palette-row {
   display: flex;
-  justify-content: center;
-  gap: 8px;
+  justify-content: flex-start;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
 }
+#maker-shell .palette-row::-webkit-scrollbar { display: none; }
+#maker-shell .palette-row .palette-chip { flex-shrink: 0; padding: 5px 10px; }
 
 #maker-shell .palette-chip {
   display: flex;

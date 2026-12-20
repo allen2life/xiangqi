@@ -45,6 +45,35 @@ const HAND_CHAR: Record<MakerHandKind, string> = {
   general: '帥',
 };
 
+const FULL_PALETTE: (MakerEnemyKind | MakerObstacleKind | 'erase')[] = [
+  'soldier',
+  'cannon',
+  'chariot',
+  'horse',
+  'elephant',
+  'advisor',
+  'general',
+  'statue',
+  'city',
+  'erase',
+];
+
+const HAND_POOL: MakerHandKind[] = [
+  'cannon',
+  'chariot',
+  'horse',
+  'pawn',
+  'elephant',
+  'advisor',
+  'general',
+];
+
+const BOARD_PRESETS: { cols: number; rows: number; label: string }[] = [
+  { cols: 7, rows: 7, label: '7×7' },
+  { cols: 9, rows: 7, label: '9×7' },
+  { cols: 9, rows: 10, label: '9×10' },
+];
+
 const PALETTE_CHAR: Record<MakerEnemyKind | MakerObstacleKind | 'erase', string> = {
   soldier: '卒',
   cannon: '砲',
@@ -435,6 +464,12 @@ export class MakerApp {
   }
 
   private getAnalysisFeedback(): { tone: 'neutral' | 'warn' | 'good' | 'muted'; text: string } {
+    if (this.puzzle.enemies.length > 0 && (this.puzzle.maxPieces > 2 || this.puzzle.maxTurns > 1)) {
+      return {
+        tone: 'neutral',
+        text: mt('analysis.multiPiece', { maxPieces: this.puzzle.maxPieces, maxTurns: this.puzzle.maxTurns }),
+      };
+    }
     if (this.analysisPending) {
       return { tone: 'neutral', text: mt('analysis.checking') };
     }
@@ -463,8 +498,9 @@ export class MakerApp {
   private renderBanner(): void {
     if (this.mode === 'edit') {
       const fb = this.getAnalysisFeedback();
-      const handStr = this.puzzle.hand.slice(0, 3).map((h) => HAND_CHAR[h]).join(' ');
+      const handStr = this.puzzle.hand.map((h) => HAND_CHAR[h]).join('');
       const subHint = this.editSubMode === 'tweak' ? mt('hint.editTweak') : mt('hint.editFree');
+      const rulesLabel = `${handStr} · ${this.puzzle.maxPieces}/${this.puzzle.maxTurns} · ${this.puzzle.cols}×${this.puzzle.rows} ⚙`;
       this.elBanner.innerHTML = `
         <div class="verdict-pill tone-${fb.tone}" data-testid="verdict-pill">
           <span class="verdict-dot"></span>
@@ -473,9 +509,10 @@ export class MakerApp {
         </div>
         <div class="sub-hint-row">
           <span class="sub-hint-text">${subHint}</span>
-          <span class="hand-chip">${mt('hint.handPrefix')}：${handStr}</span>
+          <button type="button" class="hand-chip hand-chip-btn" data-act="open-rules" data-testid="btn-rules" title="${mt('btn.rules')}">${rulesLabel}</button>
         </div>
       `;
+      this.elBanner.querySelector('[data-act="open-rules"]')?.addEventListener('click', () => this.showRulesModal());
       return;
     }
 
@@ -524,11 +561,9 @@ export class MakerApp {
 
       let paletteHtml = '';
       if (this.editSubMode === 'free') {
-        const preset = FREE_PRESETS.find((p) => p.id === this.currentFreePresetId) ?? FREE_PRESETS[0];
-        const tools: (MakerEnemyKind | MakerObstacleKind | 'erase')[] = [...preset.palette, 'erase'];
         paletteHtml = `
           <div class="palette-row" data-testid="free-palette">
-            ${tools.map((tool) => `
+            ${FULL_PALETTE.map((tool) => `
               <button type="button" class="palette-chip ${this.activePaletteTool === tool ? 'active' : ''}" data-tool="${tool}">
                 <span class="palette-glyph">${PALETTE_CHAR[tool]}</span>
                 <span class="palette-name">${mt(`piece.${tool}`)}</span>
@@ -546,7 +581,7 @@ export class MakerApp {
           <button type="button" class="ghost-btn" data-act="presets">${mt('btn.template')}</button>
           ${isVerified
             ? `<button type="button" class="primary-btn glow" data-act="open-share" data-testid="btn-share">${mt('btn.share')}</button>`
-            : `<button type="button" class="primary-btn ${isGood ? 'glow' : ''}" data-act="test-solve" data-testid="btn-test-solve" ${!hasEnemies ? 'disabled' : ''}>${mt('btn.testSolve')}</button>`
+            : `<button type="button" class="primary-btn ${isGood || (hasEnemies && this.puzzle.maxPieces > 2) ? 'glow' : ''}" data-act="test-solve" data-testid="btn-test-solve" ${!hasEnemies || this.puzzle.hand.length === 0 ? 'disabled' : ''}>${mt('btn.testSolve')}</button>`
           }
         </div>
       `;
@@ -680,6 +715,163 @@ export class MakerApp {
     this.elModal.querySelector('[data-act="close-modal"]')?.addEventListener('click', () => this.closeModal());
   }
 
+  private showRulesModal(): void {
+    const draft = clonePuzzle(this.puzzle);
+
+    const render = () => {
+      const handChips = draft.hand.map((h, idx) => `
+        <button type="button" class="rule-hand-chip" data-remove-hand="${idx}" title="${mt('piece.erase')}">
+          <span class="rule-hand-char">${HAND_CHAR[h]}</span>
+          <span class="rule-hand-x">×</span>
+        </button>
+      `).join('');
+
+      const addButtons = HAND_POOL.map((h) => `
+        <button type="button" class="palette-chip rule-add-chip" data-add-hand="${h}" ${draft.hand.length >= 6 ? 'disabled' : ''}>
+          <span class="palette-glyph">${HAND_CHAR[h]}</span>
+          <span class="palette-name">${mt(`piece.${h}`)}</span>
+        </button>
+      `).join('');
+
+      const boardBtns = BOARD_PRESETS.map((b) => `
+        <button type="button" class="seg-btn rule-seg ${draft.cols === b.cols && draft.rows === b.rows ? 'active' : ''}" data-board="${b.cols}x${b.rows}">${b.label}</button>
+      `).join('');
+
+      this.openModal(`
+        <div class="modal-card rules-modal" data-testid="rules-modal">
+          <div class="modal-title">${mt('rules.title')}</div>
+
+          <div class="rule-section">
+            <div class="rule-label">${mt('rules.board')}</div>
+            <div class="rule-seg-row">${boardBtns}</div>
+          </div>
+
+          <div class="rule-section">
+            <div class="rule-label">${mt('rules.hand', { count: draft.hand.length })}</div>
+            <div class="rule-hand-list">${handChips}</div>
+            <div class="rule-add-grid">${addButtons}</div>
+          </div>
+
+          <div class="rule-counters">
+            <div class="rule-counter">
+              <span class="rule-label">${mt('rules.maxPieces')}</span>
+              <div class="stepper">
+                <button type="button" class="step-btn" data-step="mp-dec" ${draft.maxPieces <= 1 ? 'disabled' : ''}>−</button>
+                <span class="step-val" data-testid="rules-max-pieces">${draft.maxPieces}</span>
+                <button type="button" class="step-btn" data-step="mp-inc" ${draft.maxPieces >= draft.hand.length ? 'disabled' : ''}>+</button>
+              </div>
+            </div>
+            <div class="rule-counter">
+              <span class="rule-label">${mt('rules.maxTurns')}</span>
+              <div class="stepper">
+                <button type="button" class="step-btn" data-step="mt-dec" ${draft.maxTurns <= 1 ? 'disabled' : ''}>−</button>
+                <span class="step-val" data-testid="rules-max-turns">${draft.maxTurns}</span>
+                <button type="button" class="step-btn" data-step="mt-inc" ${draft.maxTurns >= 5 ? 'disabled' : ''}>+</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" class="primary-btn glow full" data-act="apply-rules">${mt('rules.apply')}</button>
+            <button type="button" class="ghost-btn full" data-act="close-modal">${mt('btn.close')}</button>
+          </div>
+        </div>
+      `);
+
+      this.elModal.querySelectorAll<HTMLButtonElement>('[data-board]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const [c, r] = btn.dataset.board!.split('x').map(Number);
+          draft.cols = c;
+          draft.rows = r;
+          render();
+        });
+      });
+
+      this.elModal.querySelectorAll<HTMLButtonElement>('[data-remove-hand]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (draft.hand.length <= 1) {
+            this.showToast(mt('rules.handMin'));
+            return;
+          }
+          draft.hand.splice(Number(btn.dataset.removeHand), 1);
+          if (draft.maxPieces > draft.hand.length) draft.maxPieces = draft.hand.length;
+          render();
+        });
+      });
+
+      this.elModal.querySelectorAll<HTMLButtonElement>('[data-add-hand]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (draft.hand.length >= 6) return;
+          draft.hand.push(btn.dataset.addHand as MakerHandKind);
+          if (draft.maxPieces < draft.hand.length && draft.hand.length <= 3) {
+            // Keep author in control; don't silently exceed what they picked
+          }
+          render();
+        });
+      });
+
+      this.elModal.querySelector('[data-step="mp-dec"]')?.addEventListener('click', () => {
+        draft.maxPieces = Math.max(1, draft.maxPieces - 1);
+        render();
+      });
+      this.elModal.querySelector('[data-step="mp-inc"]')?.addEventListener('click', () => {
+        draft.maxPieces = Math.min(draft.hand.length, draft.maxPieces + 1);
+        render();
+      });
+      this.elModal.querySelector('[data-step="mt-dec"]')?.addEventListener('click', () => {
+        draft.maxTurns = Math.max(1, draft.maxTurns - 1);
+        render();
+      });
+      this.elModal.querySelector('[data-step="mt-inc"]')?.addEventListener('click', () => {
+        draft.maxTurns = Math.min(5, draft.maxTurns + 1);
+        render();
+      });
+
+      this.elModal.querySelector('[data-act="apply-rules"]')?.addEventListener('click', () => {
+        const beforeCount = draft.enemies.length + draft.obstacles.length;
+        draft.enemies = draft.enemies.filter((e) => e.col < draft.cols && e.row < draft.rows);
+        draft.obstacles = draft.obstacles.filter((o) => o.col < draft.cols && o.row < draft.rows);
+        const removed = beforeCount - (draft.enemies.length + draft.obstacles.length);
+
+        this.undoStack.push(clonePuzzle(this.puzzle));
+        this.puzzle = draft;
+        this.verifiedLayoutKey = null;
+        this.verifiedRecord = null;
+        this.closeModal();
+        this.scene.enterEdit(this.puzzle);
+        this.renderAllUI();
+        this.scheduleAnalysis();
+        if (removed > 0) this.showToast(mt('rules.clamped', { count: removed }));
+      });
+
+      this.elModal.querySelector('[data-act="close-modal"]')?.addEventListener('click', () => this.closeModal());
+    };
+
+    render();
+  }
+
+  private buildWordleReport(record: AuthorRecord, shareUrl: string): string {
+    const isEn = getMakerLang() === 'en';
+    const stars = '★'.repeat(Math.max(1, record.stars)) + '☆'.repeat(Math.max(0, 3 - record.stars));
+    const handEmojis = this.puzzle.hand.slice(0, record.pieces).map((h) => (
+      h === 'cannon' ? '🧨'
+        : h === 'chariot' ? '🟥'
+          : h === 'horse' ? '🐎'
+            : h === 'general' ? '👑'
+              : '🟨'
+    )).join('');
+    const title = isEn
+      ? `XiangqiBlast ⚔️ ${this.puzzle.cols}×${this.puzzle.rows} Trap`
+      : `龙魂象棋 ⚔️ ${this.puzzle.cols}×${this.puzzle.rows} 残局`;
+    const stats = isEn
+      ? `${stars} · ${record.pieces}/${this.puzzle.maxPieces} pcs · ${record.turns}/${this.puzzle.maxTurns} turn · ${record.score} pts`
+      : `${stars} · ${record.pieces}/${this.puzzle.maxPieces}子 · ${record.turns}/${this.puzzle.maxTurns}回合 · ${record.score}分`;
+    return `${title}
+${stats}
+${handEmojis}
+${shareUrl}`;
+  }
+
   private getShareHook(record: AuthorRecord): string {
     if (this.lastAnalysis?.originalSolutionValid === false) {
       return mt('share.hookBroken');
@@ -711,6 +903,7 @@ export class MakerApp {
         <div class="share-preview">${hook}</div>
         <div class="modal-actions">
           <button type="button" class="primary-btn glow full" data-act="copy-share" data-testid="btn-copy-link">${mt('btn.copyLink')}</button>
+          <button type="button" class="secondary-btn full" data-act="copy-report" data-testid="btn-copy-report">${mt('btn.copyReport')}</button>
           ${typeof navigator !== 'undefined' && 'share' in navigator
             ? `<button type="button" class="secondary-btn full" data-act="sys-share">${mt('btn.systemShare')}</button>`
             : ''}
@@ -727,6 +920,14 @@ export class MakerApp {
       const ok = await copyToClipboard(shareText);
       if (ok) this.showToast(mt('share.copied'));
       else window.prompt(mt('share.manualCopy'), shareUrl);
+    });
+
+    this.elModal.querySelector('[data-act="copy-report"]')?.addEventListener('click', async () => {
+      this.telemetry.shareGeneratedAt = Date.now();
+      const report = this.buildWordleReport(record, shareUrl);
+      const ok = await copyToClipboard(report);
+      if (ok) this.showToast(mt('share.reportCopied'));
+      else window.prompt(mt('share.manualCopy'), report);
     });
 
     this.elModal.querySelector('[data-act="sys-share"]')?.addEventListener('click', () => {
@@ -832,6 +1033,7 @@ export class MakerApp {
         })}</div>` : ''}
         <div class="modal-actions">
           <button type="button" class="primary-btn glow full" data-act="counter-now" data-testid="btn-counter-challenge">${mt('btn.counterChallenge')}</button>
+          <button type="button" class="secondary-btn full" data-act="copy-challenge-report">${mt('btn.copyReport')}</button>
           <button type="button" class="secondary-btn full" data-act="share-result" data-testid="btn-share-result">${mt('btn.shareResult')}</button>
           <button type="button" class="ghost-btn full" data-act="retry-now">${mt('btn.retry')}</button>
         </div>
@@ -840,6 +1042,13 @@ export class MakerApp {
 
     this.elModal.querySelector('[data-act="counter-now"]')?.addEventListener('click', () => {
       this.showCounterChallengeModal();
+    });
+
+    this.elModal.querySelector('[data-act="copy-challenge-report"]')?.addEventListener('click', async () => {
+      const report = this.buildWordleReport(record, resultUrl);
+      const ok = await copyToClipboard(report);
+      if (ok) this.showToast(mt('share.reportCopied'));
+      else window.prompt(mt('share.manualCopy'), report);
     });
 
     this.elModal.querySelector('[data-act="share-result"]')?.addEventListener('click', async () => {

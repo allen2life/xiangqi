@@ -24,7 +24,7 @@ const MIN_BOARD = 5;
 const MAX_BOARD = 10;
 const MAX_ENEMIES = 24;
 const MAX_OBSTACLES = 16;
-const MAX_HAND = 5;
+const MAX_HAND = 6;
 
 function crc8(bytes: Uint8Array): number {
   let crc = 0x5a;
