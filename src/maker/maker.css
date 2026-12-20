@@ -1,9 +1,45 @@
+#maker-shell {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100vh;
+  z-index: 30;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: max(10px, var(--safe-top)) 10px max(12px, var(--safe-bot));
+  box-sizing: border-box;
+}
+@supports (height: 100dvh) {
+  #maker-shell {
+    height: 100dvh;
+  }
+}
 #maker-shell.hidden {
   display: none !important;
 }
+/* Neutralize formal index.css global 44px min-width/min-height button rule inside Maker */
+#maker-shell button {
+  min-width: 0;
+  min-height: 0;
+  font-family: inherit;
+}
+#maker-shell .maker-head-stack {
+  width: min(100%, 520px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+  pointer-events: none;
+}
 #maker-shell .home-btn {
-  width: 32px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   font-size: 15px;
+  flex-shrink: 0;
 }
 
 :root {
@@ -50,11 +86,8 @@ canvas#pixi-canvas {
 }
 
 .maker-layer {
-  position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(100% - 20px, 520px);
-  z-index: 10;
+  width: min(100%, 520px);
+  flex-shrink: 0;
   pointer-events: none;
 }
 
@@ -66,40 +99,46 @@ canvas#pixi-canvas {
 
 /* ── Top Bar ── */
 #maker-top {
-  top: max(10px, var(--safe-top));
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: 6px;
+  padding: 7px 10px;
   background: var(--surface);
   border: 1px solid var(--border-gold);
   border-radius: 14px;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  pointer-events: auto;
 }
 
 .top-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
+  flex: 1;
+  overflow: hidden;
 }
 
 .app-brand {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   color: var(--gold);
-  letter-spacing: 0.5px;
+  letter-spacing: 0.3px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mode-pill {
   font-size: 11px;
   font-weight: 700;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: 999px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .mode-pill.mode-edit {
@@ -123,11 +162,13 @@ canvas#pixi-canvas {
 .top-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 #maker-shell .seg-switch {
   display: flex;
+  align-items: center;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 999px;
@@ -140,10 +181,14 @@ canvas#pixi-canvas {
   color: var(--text-dim);
   font-size: 11px;
   font-weight: 600;
-  padding: 4px 9px;
+  height: 24px;
+  padding: 0 8px;
   border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 #maker-shell .seg-btn.active {
@@ -162,11 +207,15 @@ canvas#pixi-canvas {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 /* ── Smart Analysis & Status Banner ── */
 #maker-banner {
-  top: calc(max(10px, var(--safe-top)) + 56px);
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -274,7 +323,7 @@ canvas#pixi-canvas {
 
 /* ── Bottom Control Dock ── */
 #maker-bottom {
-  bottom: max(12px, var(--safe-bot));
+  margin-top: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -284,6 +333,7 @@ canvas#pixi-canvas {
   border-radius: 16px;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  pointer-events: auto;
 }
 
 #maker-shell .palette-row {
@@ -620,14 +670,22 @@ canvas#pixi-canvas {
   display: none;
 }
 
-/* ── Narrow mobile adjustments (320px - 380px) ── */
+/* ── Narrow mobile adjustments ── */
+@media (max-width: 440px) {
+  #maker-top { padding: 6px 8px; gap: 5px; }
+  #maker-shell .mode-pill { display: none; }
+  #maker-shell .app-brand { font-size: 14px; }
+  #maker-shell .seg-btn { font-size: 10.5px; padding: 0 7px; }
+  #maker-shell .icon-btn { height: 28px; min-width: 28px; padding: 0 6px; font-size: 11.5px; }
+  #maker-shell .home-btn { width: 28px; height: 28px; font-size: 14px; }
+}
 @media (max-width: 380px) {
-  .app-brand { font-size: 14px; }
-  .seg-btn { font-size: 10px; padding: 3px 6px; }
-  .verdict-pill { font-size: 12px; padding: 6px 10px; }
-  .ghost-btn, .primary-btn { font-size: 12.5px; padding: 9px 8px; }
-  .hand-card { width: 48px; height: 48px; }
-  .hand-hanzi { font-size: 22px; }
+  #maker-shell .app-brand { font-size: 13px; }
+  #maker-shell .seg-btn { font-size: 10px; padding: 0 6px; }
+  #maker-shell .verdict-pill { font-size: 12px; padding: 6px 10px; }
+  #maker-shell .ghost-btn, #maker-shell .primary-btn { font-size: 12px; padding: 9px 8px; }
+  #maker-shell .hand-card { width: 50px; height: 50px; }
+  #maker-shell .hand-hanzi { font-size: 23px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

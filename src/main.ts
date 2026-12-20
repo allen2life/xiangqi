@@ -102,7 +102,12 @@ function mountGame(app: Application): void {
   (window as any).__game = game;
 
   const makerShell = document.getElementById('maker-shell');
-  const formalPanels = ['ui-hud', 'ui-hand', 'ui-buttons'].map((id) => document.getElementById(id));
+  const formalPanelIds = ['ui-hud', 'ui-hand', 'ui-buttons', 'ui-bottom-area', 'ui-quick-bar'];
+  const setFormalPanelsHidden = (hidden: boolean) => {
+    for (const id of formalPanelIds) {
+      document.getElementById(id)?.classList.toggle('hidden', hidden);
+    }
+  };
   let maker: MakerApp | null = null;
   let inMaker = false;
 
@@ -110,7 +115,7 @@ function mountGame(app: Application): void {
     inMaker = false;
     maker?.deactivate();
     makerShell?.classList.add('hidden');
-    for (const el of formalPanels) el?.classList.remove('hidden');
+    setFormalPanelsHidden(false);
     if (window.location.search.includes('p=')) {
       window.history.replaceState({}, '', window.location.pathname);
     }
@@ -121,7 +126,7 @@ function mountGame(app: Application): void {
   const enterMakerMode = (initialSearch?: string) => {
     inMaker = true;
     game.hideLobby();
-    for (const el of formalPanels) el?.classList.add('hidden');
+    setFormalPanelsHidden(true);
     makerShell?.classList.remove('hidden');
     if (!maker) {
       maker = new MakerApp(app, { onExitToLobby: exitMakerToLobby });
