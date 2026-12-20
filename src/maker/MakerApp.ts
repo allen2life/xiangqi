@@ -934,6 +934,14 @@ export class MakerApp {
   private openModal(html: string): void {
     this.elModal.innerHTML = html;
     this.elModal.classList.remove('hidden');
+    const victoryCard = this.elModal.querySelector('.modal-card.victory');
+    const dock = (window as unknown as { LoongDock?: { renderInline?: (el: HTMLElement, opts?: Record<string, unknown>) => void } }).LoongDock;
+    if (victoryCard && dock?.renderInline) {
+      const slot = document.createElement('div');
+      slot.className = 'loong-inline-slot';
+      victoryCard.appendChild(slot);
+      dock.renderInline(slot, { excludeAppId: 'xiangqi', limit: 2, lang: getMakerLang() });
+    }
   }
 
   private closeModal(): void {
