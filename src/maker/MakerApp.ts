@@ -7,9 +7,17 @@ import { analyzePuzzleWithEngine } from './analyzer';
 import {
   buildChallengeUrl,
   compareMakerRecords,
+  decodeChallengeToken,
+  encodeChallengeToken,
   parseChallengeSearch,
   type DecodeFailureReason,
 } from './codec';
+import {
+  fetchPlazaPuzzles,
+  publishPlazaPuzzle,
+  reportPlazaAttempt,
+  type PlazaSort,
+} from './plazaApi';
 import { getMakerLang, mt, onMakerLangChange, setMakerLang } from './i18n';
 import { MakerScene } from './MakerScene';
 import { renderPuzzleShareCard } from './shareCard';
@@ -98,9 +106,10 @@ export class MakerApp {
   private puzzle: PuzzleSpec = createPuzzleFromTemplate(TEMPLATES[0].id);
   private undoStack: PuzzleSpec[] = [];
 
-  // Challenge state (when opened from a shared link)
+  // Challenge state (when opened from a shared link or Puzzle Plaza)
   private challengeAuthor?: AuthorRecord;
   private challengeFriendResult?: AuthorRecord;
+  private activePlazaPuzzleId: string | null = null;
 
   // Author verification binding (prevents sharing modified board with old clear)
   private verifiedLayoutKey: string | null = null;
@@ -293,6 +302,7 @@ export class MakerApp {
 
   private enterEditMode(clearUrl = true): void {
     this.mode = 'edit';
+    this.activePlazaPuzzleId = null;
     this.closeModal();
     if (clearUrl && window.location.search) {
       try {
@@ -410,6 +420,9 @@ export class MakerApp {
     }
 
     if (this.mode === 'challenge') {
+      if (this.activePlazaPuzzleId) {
+        void reportPlazaAttempt(this.activePlazaPuzzleId, outcome.won);
+      }
       if (outcome.won) {
         this.showChallengeVictoryModal(outcome.record);
       } else {
@@ -445,12 +458,14 @@ export class MakerApp {
             <button type="button" class="seg-btn ${this.editSubMode === 'free' ? 'active' : ''}" data-act="sub-free">${mt('submode.free')}</button>
           </div>
         ` : ''}
+        <button type="button" class="icon-btn plaza-btn" data-act="open-plaza" data-testid="btn-plaza" aria-label="${mt('btn.plaza')}" title="${mt('btn.plaza')}">🏛</button>
         <button type="button" class="icon-btn" data-act="toggle-sound" aria-label="${mt('btn.sound')}">${this.muted ? '🔇' : '🔊'}</button>
         <button type="button" class="icon-btn lang-btn" data-act="toggle-lang">${mt('btn.lang')}</button>
       </div>
     `;
 
     this.elTop.querySelector('[data-act="go-home"]')?.addEventListener('click', () => this.onExitToLobby?.());
+    this.elTop.querySelector('[data-act="open-plaza"]')?.addEventListener('click', () => this.showPlazaModal('hot'));
     this.elTop.querySelector('[data-act="sub-tweak"]')?.addEventListener('click', () => this.switchEditSubMode('tweak'));
     this.elTop.querySelector('[data-act="sub-free"]')?.addEventListener('click', () => this.switchEditSubMode('free'));
     this.elTop.querySelector('[data-act="toggle-sound"]')?.addEventListener('click', () => {
@@ -882,6 +897,98 @@ ${shareUrl}`;
     return mt('share.hookDefault');
   }
 
+  private escapeHtml(str: string): string {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  private showPlazaModal(initialSort: PlazaSort = 'hot'): void {
+    let sort: PlazaSort = initialSort;
+    let loadSeq = 0;
+
+    const renderShell = (bodyHtml: string) => {
+      this.openModal(`
+        <div class="modal-card plaza-modal" data-testid="plaza-modal">
+          <div class="modal-title">🏛 ${mt('plaza.title')}</div>
+          <div class="rule-seg-row">
+            <button type="button" class="seg-btn rule-seg ${sort === 'hot' ? 'active' : ''}" data-plaza-sort="hot">${mt('plaza.sortHot')}</button>
+            <button type="button" class="seg-btn rule-seg ${sort === 'new' ? 'active' : ''}" data-plaza-sort="new">${mt('plaza.sortNew')}</button>
+            <button type="button" class="seg-btn rule-seg ${sort === 'hard' ? 'active' : ''}" data-plaza-sort="hard">${mt('plaza.sortHard')}</button>
+          </div>
+          <div class="plaza-list">${bodyHtml}</div>
+          <button type="button" class="ghost-btn full" data-act="close-modal">${mt('btn.close')}</button>
+        </div>
+      `);
+
+      this.elModal.querySelectorAll<HTMLButtonElement>('[data-plaza-sort]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextSort = btn.dataset.plazaSort as PlazaSort;
+          if (nextSort === sort) return;
+          sort = nextSort;
+          void load();
+        });
+      });
+      this.elModal.querySelector('[data-act="close-modal"]')?.addEventListener('click', () => this.closeModal());
+    };
+
+    const load = async () => {
+      const seq = ++loadSeq;
+      renderShell(`<div class="plaza-empty">${mt('plaza.loading')}</div>`);
+      try {
+        const items = await fetchPlazaPuzzles(sort, 20);
+        if (seq !== loadSeq) return;
+        if (items.length === 0) {
+          renderShell(`<div class="plaza-empty">${mt('plaza.empty')}</div>`);
+          return;
+        }
+        const cards = items.map((item) => {
+          const statBadge = item.plays > 0 && item.clear_rate !== null
+            ? mt('plaza.stats', { plays: item.plays, rate: item.clear_rate })
+            : mt('plaza.newTag');
+          const ruleText = `${item.board_size.replace('x', '×')} · ${item.max_pieces}/${item.max_turns}`;
+          return `
+            <button type="button" class="preset-card plaza-card" data-plaza-id="${this.escapeHtml(item.id)}">
+              <div class="preset-head">
+                <span class="preset-title">${this.escapeHtml(item.title || `${item.board_size} Trap`)}</span>
+                <span class="preset-tag">${ruleText}</span>
+              </div>
+              <div class="plaza-meta">
+                <span>@${this.escapeHtml(item.author_name || 'Anonymous')}</span>
+                <span class="plaza-rate">${statBadge}</span>
+              </div>
+            </button>
+          `;
+        }).join('');
+
+        renderShell(cards);
+        this.elModal.querySelectorAll<HTMLButtonElement>('[data-plaza-id]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const item = items.find((i) => i.id === btn.dataset.plazaId);
+            if (!item) return;
+            const decoded = decodeChallengeToken(item.payload);
+            if (!decoded.ok) {
+              this.showToast(mt('error.corrupt'));
+              return;
+            }
+            this.puzzle = decoded.data.puzzle;
+            this.challengeAuthor = decoded.data.author;
+            this.challengeFriendResult = undefined;
+            this.activePlazaPuzzleId = item.id;
+            this.enterChallengeMode();
+          });
+        });
+      } catch {
+        if (seq !== loadSeq) return;
+        renderShell(`<div class="plaza-empty">${mt('plaza.error')}</div>`);
+      }
+    };
+
+    void load();
+  }
+
   private showTrialVictoryModal(record: AuthorRecord): void {
     const shareUrl = buildChallengeUrl(window.location.href, this.puzzle, record);
     const hook = this.getShareHook(record);
@@ -901,6 +1008,13 @@ ${shareUrl}`;
           ${elapsedSec !== null ? `<div class="stat-box"><span class="stat-k">${mt('stat.elapsed')}</span><span class="stat-v">${elapsedSec}s</span></div>` : ''}
         </div>
         <div class="share-preview">${hook}</div>
+        <div class="plaza-publish-box">
+          <div class="plaza-inputs">
+            <input type="text" class="plaza-input" data-field="plaza-title" maxlength="40" placeholder="${mt('plaza.titlePlaceholder')}" />
+            <input type="text" class="plaza-input" data-field="plaza-author" maxlength="24" placeholder="${mt('plaza.authorPlaceholder')}" value="${this.escapeHtml((typeof localStorage !== 'undefined' && localStorage.getItem('xqb_plaza_author')) || '')}" />
+          </div>
+          <button type="button" class="secondary-btn full" data-act="publish-plaza" data-testid="btn-publish-plaza">🏛 ${mt('plaza.publishBtn')}</button>
+        </div>
         <div class="modal-actions">
           <button type="button" class="primary-btn glow full" data-act="copy-share" data-testid="btn-copy-link">${mt('btn.copyLink')}</button>
           <button type="button" class="secondary-btn full" data-act="copy-report" data-testid="btn-copy-report">${mt('btn.copyReport')}</button>
@@ -914,6 +1028,41 @@ ${shareUrl}`;
     `);
 
     const shareText = `${mt('app.title')} · ${hook}\n${shareUrl}`;
+
+    const publishBtn = this.elModal.querySelector<HTMLButtonElement>('[data-act="publish-plaza"]');
+    publishBtn?.addEventListener('click', async () => {
+      if (publishBtn.disabled) return;
+      const titleInput = this.elModal.querySelector<HTMLInputElement>('[data-field="plaza-title"]');
+      const authorInput = this.elModal.querySelector<HTMLInputElement>('[data-field="plaza-author"]');
+      const title = (titleInput?.value || '').trim();
+      const authorName = (authorInput?.value || '').trim() || 'Anonymous';
+      try {
+        if (authorName !== 'Anonymous') localStorage.setItem('xqb_plaza_author', authorName);
+      } catch { /* ignore */ }
+      publishBtn.disabled = true;
+      publishBtn.textContent = mt('plaza.publishing');
+      try {
+        const token = encodeChallengeToken(this.puzzle, record);
+        const res = await publishPlazaPuzzle({
+          title: title || `${this.puzzle.cols}×${this.puzzle.rows} Trap`,
+          author_name: authorName,
+          payload: token,
+          board_size: `${this.puzzle.cols}x${this.puzzle.rows}`,
+          max_pieces: this.puzzle.maxPieces,
+          max_turns: this.puzzle.maxTurns,
+          enemy_count: this.puzzle.enemies.length,
+          author_pieces: record.pieces,
+          author_turns: record.turns,
+          author_score: record.score,
+        });
+        publishBtn.textContent = res.created ? mt('plaza.published') : mt('plaza.duplicate');
+        this.showToast(res.created ? mt('plaza.published') : mt('plaza.duplicate'));
+      } catch {
+        publishBtn.disabled = false;
+        publishBtn.textContent = `🏛 ${mt('plaza.publishBtn')}`;
+        this.showToast(mt('plaza.publishFail'));
+      }
+    });
 
     this.elModal.querySelector('[data-act="copy-share"]')?.addEventListener('click', async () => {
       this.telemetry.shareGeneratedAt = Date.now();

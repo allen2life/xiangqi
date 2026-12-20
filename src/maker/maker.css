@@ -380,6 +380,64 @@ canvas#pixi-canvas {
 #maker-shell .step-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 .step-val { font-size: 16px; font-weight: 700; color: var(--text); }
 
+/* UGC Puzzle Plaza Modal & Publish Box */
+#maker-shell .plaza-modal { gap: 12px; }
+.plaza-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.plaza-empty {
+  text-align: center;
+  padding: 24px 12px;
+  font-size: 13px;
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+.plaza-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin-top: 4px;
+}
+.plaza-rate {
+  color: #a7f3d0;
+  font-weight: 600;
+}
+.plaza-publish-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(212, 175, 55, 0.25);
+}
+.plaza-inputs {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 6px;
+}
+.plaza-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(12, 16, 28, 0.72);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+.plaza-input:focus {
+  border-color: var(--gold);
+}
+
 .bench-row {
   display: flex;
   flex-wrap: wrap;
