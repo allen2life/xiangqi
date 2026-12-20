@@ -31,7 +31,14 @@ const engine = vi.hoisted(() => ({
   removePlatformItem: vi.fn(() => true),
   addPlatformItem: vi.fn(),
   platformSave: vi.fn(),
+  getRulesetHashHex: vi.fn(() => ''),
+  isLegacyRecord: vi.fn(() => false),
   getValidPlacements: vi.fn<() => { col: number; row: number }[]>(() => []),
+  confirmTurn: vi.fn(() => 0),
+  getResolveStepCount: vi.fn(() => 0),
+  getResolveStep: vi.fn(() => ({ pieceType: 0, col: 0, row: 0, targetCount: 0 })),
+  getResolveTarget: vi.fn(() => ({ col: 0, row: 0, enemyIndex: -1, score: 0 })),
+  getResisted: vi.fn(() => []),
 }));
 
 vi.mock('./EngineBridge', () => ({
@@ -291,6 +298,31 @@ describe('WasmTurnManager.getBoardValidPlacements', () => {
 
     expect(manager.getValidPlacements()).toEqual([]);
     expect(manager.getBoardValidPlacements()).toEqual([{ col: 1, row: 2 }]);
+  });
+});
+
+describe('WasmTurnManager.confirm enemy intercepts', () => {
+  it('parses enemy intercept steps (-100 - type), sets enemyInterceptType, and marks the victim dead', () => {
+    const manager = makeManager();
+    const placedBait = makeHandPiece(PieceType.PAWN, 'bait-1');
+    placedBait.position = { col: 2, row: 3 };
+    manager.placed = [placedBait];
+    (manager as unknown as { boardPieces: PieceObj[] }).boardPieces = [];
+    (manager as unknown as { _enemies: PieceObj[] })._enemies = [];
+
+    engine.confirmTurn.mockReturnValue(0);
+    engine.getResolveStepCount.mockReturnValue(1);
+    engine.getResolveStep.mockReturnValue({ pieceType: -103, col: 2, row: 0, targetCount: 1 });
+    engine.getResolveTarget.mockReturnValue({ col: 2, row: 3, enemyIndex: -1, score: 0 });
+    engine.getResisted.mockReturnValue([]);
+
+    const steps = manager.confirm();
+    expect(steps).toHaveLength(1);
+    expect(steps[0].playerPieceIndex).toBe(-3);
+    expect(steps[0].enemyInterceptType).toBe(PieceType.CHARIOT);
+    expect(steps[0].origin).toEqual({ col: 2, row: 0 });
+    expect(steps[0].targets).toEqual([{ col: 2, row: 3, aid: 'bait-1' }]);
+    expect(placedBait.alive).toBe(false);
   });
 });
 

@@ -13,6 +13,22 @@ export function setBoardParams(ox: number, oy: number, cellSize: number, cols: n
 
 export function getCellSize(): number { return _cellSize; }
 
+/** The last contact in one orthogonal direction, even when shields are listed after kills. */
+export function lastOnRay<T extends Point>(origin: Point, toward: Point, points: readonly T[]): T | undefined {
+  const dc = Math.sign(toward.col - origin.col);
+  const dr = Math.sign(toward.row - origin.row);
+  if (Math.abs(dc) + Math.abs(dr) !== 1) return undefined;
+  let farthest: T | undefined;
+  let distance = 0;
+  for (const point of points) {
+    const x = point.col - origin.col, y = point.row - origin.row;
+    if (x * dr !== y * dc) continue;
+    const along = x * dc + y * dr;
+    if (along > distance) { farthest = point; distance = along; }
+  }
+  return farthest;
+}
+
 export function logicalToScreen(col: number, row: number): { x: number; y: number } {
   const tiltRad = (CONFIG.TILT_ANGLE * Math.PI) / 180;
   const flatX = col * _cellSize;

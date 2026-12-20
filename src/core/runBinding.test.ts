@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createPublishBindingFields, createResumedPublicationState, mapRunStartToRecordBinding } from './runBinding';
+import { createHash } from 'node:crypto';
+import { createPublishBindingFields, createResumedPublicationState, mapRunStartToRecordBinding, RECORD_RULESET_HASH_HEX, RECORD_RULESET_ID } from './runBinding';
 
 describe('record binding field mapping', () => {
   const response = {
@@ -7,7 +8,7 @@ describe('record binding field mapping', () => {
     issuedAt: Date.now() - 1_000,
     expiresAt: Date.now() + 60_000,
     levelId: 4,
-    rulesetId: 'xiangqiblast-v11-formation',
+    rulesetId: 'xiangqiblast-v14-piercing-cannon',
   };
 
   it('maps server fields into saved binding and protocol-v4 publish fields', () => {
@@ -18,7 +19,7 @@ describe('record binding field mapping', () => {
       runNonce: 'ab'.repeat(32),
       recordProtocolVersion: 4,
       levelId: 4,
-      rulesetId: 'xiangqiblast-v11-formation',
+      rulesetId: 'xiangqiblast-v14-piercing-cannon',
     });
   });
 
@@ -55,18 +56,25 @@ describe('record binding field mapping', () => {
     expect(() => mapRunStartToRecordBinding('aa'.repeat(32), 4, { ...response, rulesetId: 'other' })).toThrow('err.binding_server_level_mismatch');
   });
 
-  it('marks legacy v10 bindings as ruleset_outdated instead of binding_level_mismatch', () => {
-    const legacyBinding = {
-      hash: 'aa'.repeat(32),
-      runNonce: 'ab'.repeat(32),
-      issuedAt: Date.now() - 1_000,
-      expiresAt: Date.now() + 60_000,
-      levelId: 4,
-      rulesetId: 'xiangqiblast-v10-casual5m',
-    };
-    expect(() => createPublishBindingFields({ recordBinding: legacyBinding as never }, 'aa'.repeat(32), 4)).toThrow('err.ruleset_outdated');
-    expect(createResumedPublicationState({ recordBinding: legacyBinding as never }, 'aa'.repeat(32), 4)).toEqual({
-      recordPublishError: 'err.ruleset_outdated',
-    });
+  it('keeps RECORD_RULESET_HASH_HEX equal to sha256(RECORD_RULESET_ID)', () => {
+    const digest = createHash('sha256').update(RECORD_RULESET_ID).digest('hex');
+    expect(RECORD_RULESET_HASH_HEX).toBe(digest);
+  });
+
+  it('marks legacy v10 through v13 bindings as ruleset_outdated instead of binding_level_mismatch', () => {
+    for (const legacyRuleset of ['xiangqiblast-v10-casual5m', 'xiangqiblast-v11-formation', 'xiangqiblast-v12-threat', 'xiangqiblast-v13-single-attack']) {
+      const legacyBinding = {
+        hash: 'aa'.repeat(32),
+        runNonce: 'ab'.repeat(32),
+        issuedAt: Date.now() - 1_000,
+        expiresAt: Date.now() + 60_000,
+        levelId: 4,
+        rulesetId: legacyRuleset,
+      };
+      expect(() => createPublishBindingFields({ recordBinding: legacyBinding as never }, 'aa'.repeat(32), 4)).toThrow('err.ruleset_outdated');
+      expect(createResumedPublicationState({ recordBinding: legacyBinding as never }, 'aa'.repeat(32), 4)).toEqual({
+        recordPublishError: 'err.ruleset_outdated',
+      });
+    }
   });
 });

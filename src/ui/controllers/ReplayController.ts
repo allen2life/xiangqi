@@ -7,6 +7,7 @@ import { t } from '../../i18n';
 import { getReplay, shareReplay } from '../../cloud/api';
 import { SaveManager } from '../../core/SaveManager';
 import { engineBridge } from '../../wasm/EngineBridge';
+import { RECORD_RULESET_HASH_HEX } from '../../core/runBinding';
 import { showToast, copyToClipboard } from '../utils/domHelpers';
 import { showBattleShareCard } from '../../utils/shareCard';
 import { getFormationName } from '../../config/levelMeta';
@@ -29,11 +30,41 @@ export interface XqbrAction {
 }
 
 export interface XqbrRecord {
+  version: number;
   mode: number;
   levelId: number;
   rngSeed: number;
+  rulesetHash: string;
   configJson: string;
   actions: XqbrAction[];
+}
+
+export function checkReplayCompatibility(
+  record: XqbrRecord | null,
+  expectedRulesetHashHex?: string,
+): { playable: boolean; reason?: 'invalid' | 'legacy_ruleset' } {
+  if (!record) return { playable: false, reason: 'invalid' };
+  let engineHash = '';
+  try {
+    engineHash = engineBridge.getRulesetHashHex();
+  } catch { /* engine module not mounted in unit tests */ }
+  const expected = expectedRulesetHashHex || engineHash || RECORD_RULESET_HASH_HEX;
+  if (record.rulesetHash.toLowerCase() === expected.toLowerCase()) {
+    return { playable: true };
+  }
+  return { playable: false, reason: 'legacy_ruleset' };
+}
+
+export function resolveChallengeLaunch(
+  record: XqbrRecord | null,
+  expectedRulesetHashHex?: string,
+): { challengeRecord: XqbrRecord | null; isCampaign?: boolean } {
+  const compat = checkReplayCompatibility(record, expectedRulesetHashHex);
+  const challengeRecord = (!compat.playable && record?.mode === 1) ? null : record;
+  return {
+    challengeRecord,
+    isCampaign: record ? record.mode === 1 : undefined,
+  };
 }
 
 /** Parse a base64-encoded XQBR record blob. Returns null on malformed data. */
@@ -47,6 +78,7 @@ export function parseXqbrRecord(base64Record: string): XqbrRecord | null {
   if (data[0] !== 0x58 || data[1] !== 0x51 || data[2] !== 0x42 || data[3] !== 0x52) return null;
 
   const dv = new DataView(data.buffer);
+  const version = dv.getUint16(4, true);
   const headerSize = dv.getUint16(6, true);
   const hdr = headerSize || XQBR_HEADER_SIZE;
   const mode = data[8];
@@ -54,6 +86,7 @@ export function parseXqbrRecord(base64Record: string): XqbrRecord | null {
   const rngSeed = dv.getUint32(16, true);
   const configLen = dv.getUint32(20, true);
   const actionCount = dv.getUint32(24, true);
+  const rulesetHash = Array.from(data.slice(32, 64), b => b.toString(16).padStart(2, '0')).join('');
 
   let configJson = '';
   if (configLen > 0 && hdr + configLen <= data.length) {
@@ -75,7 +108,7 @@ export function parseXqbrRecord(base64Record: string): XqbrRecord | null {
     });
   }
 
-  return { mode, levelId, rngSeed, configJson, actions };
+  return { version, mode, levelId, rngSeed, rulesetHash, configJson, actions };
 }
 
 export interface ShareResult {
@@ -91,7 +124,7 @@ export class ReplayController {
   /** 保存最后一次渲染的数据，用于 reshow() 重新显示分享面板 */
   private lastRenderData: {
     data: { code: string; level: number; score: number; stars: number; nickname: string; record: string };
-    onChallenge?: (level: number, targetScore: number, record: XqbrRecord | null) => void;
+    onChallenge?: (level: number, targetScore: number, record: XqbrRecord | null, isCampaign?: boolean) => void;
     onWatchReplay?: (record: XqbrRecord) => void;
     callout?: string;
   } | null = null;
@@ -136,7 +169,7 @@ export class ReplayController {
   private renderPanel(
     overlay: HTMLElement,
     data: { code: string; level: number; score: number; stars: number; nickname: string; record: string },
-    onChallenge?: (level: number, targetScore: number, record: XqbrRecord | null) => void,
+    onChallenge?: (level: number, targetScore: number, record: XqbrRecord | null, isCampaign?: boolean) => void,
     onWatchReplay?: (record: XqbrRecord) => void,
     callout?: string,
   ): void {
@@ -145,7 +178,8 @@ export class ReplayController {
     const shareUrl = `${window.location.origin}${import.meta.env.BASE_URL}?replay=${data.code}`;
     const starsHtml = '★'.repeat(data.stars) + '☆'.repeat(Math.max(0, 3 - data.stars));
     const record = parseXqbrRecord(data.record);
-    const canWatch = !!onWatchReplay && !!record;
+    const compat = checkReplayCompatibility(record);
+    const canWatch = !!onWatchReplay && compat.playable;
 
     overlay.querySelector('.replay-card')!.innerHTML = `
       <div class="replay-title">${t('replay.title')}</div>
@@ -155,6 +189,7 @@ export class ReplayController {
         <div class="replay-info-row"><span>${t('replay.score')}</span><span class="replay-score-val">${data.score}</span></div>
         <div class="replay-info-row"><span>${t('replay.stars')}</span><span class="replay-stars">${starsHtml}</span></div>
       </div>
+      ${record && !compat.playable ? `<div class="replay-error" id="replay-legacy-notice">${t('replay.legacyUnsupported')}</div>` : ''}
       <div class="replay-share-area">
         <div class="replay-share-link" id="replay-link-text">${shareUrl}</div>
         <button class="replay-copy-btn" id="replay-copy">${t('replay.copy')}</button>
@@ -198,7 +233,8 @@ export class ReplayController {
     if (onChallenge) {
       overlay.querySelector('#replay-challenge')!.addEventListener('click', () => {
         overlay.remove();
-        onChallenge(data.level, data.score, record);
+        const { challengeRecord, isCampaign } = resolveChallengeLaunch(record);
+        onChallenge(data.level, data.score, challengeRecord, isCampaign);
       });
     }
   }
@@ -209,7 +245,7 @@ export class ReplayController {
     level: number,
     score: number,
     stars: number,
-    onChallenge?: (level: number, targetScore: number, record: XqbrRecord | null) => void,
+    onChallenge?: (level: number, targetScore: number, record: XqbrRecord | null, isCampaign?: boolean) => void,
     onWatchReplay?: (record: XqbrRecord) => void,
     callout?: string,
   ): Promise<void> {
@@ -229,7 +265,7 @@ export class ReplayController {
    *  Used when opening a share link or challenging from leaderboard (code only, no local data). */
   async showViewer(
     code: string,
-    onChallenge?: (level: number, targetScore: number, record: XqbrRecord | null) => void,
+    onChallenge?: (level: number, targetScore: number, record: XqbrRecord | null, isCampaign?: boolean) => void,
     onWatchReplay?: (record: XqbrRecord) => void,
   ): Promise<void> {
     const overlay = this.showLoading();

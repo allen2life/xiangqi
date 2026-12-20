@@ -1278,7 +1278,7 @@ html[lang="en"] body {
   100% { transform: scale(4.5); opacity: 0; }
 }
 /* Keep card content above rays/burst */
-.victory-card-fullstars > *:not(.star-rays):not(.star-burst) { position: relative; z-index: 1; }
+.victory-card-fullstars > *:not(.star-rays):not(.star-burst):not(.seal-stamp) { position: relative; z-index: 1; }
 
 /* Defeat — entrance + red vignette flash + retry pulse */
 .victory-card-defeat { border-color: rgba(208,106,88,0.25); }
@@ -1690,16 +1690,24 @@ html[lang="en"] body {
 
 /* ── 印章落印 ─────────────────────────────────────────────────── */
 
-.seal-stamp {
+#victory-seal {
   position: absolute;
-  left: calc(50% - 50px); bottom: calc(50% + 6px);
-  width: 72px; height: 72px;
+  right: 14px; top: 14px;
+  width: 46px; height: 46px;
+  background: none; border: none; padding: 0;
   opacity: 0;
-  transform: rotate(-15deg) scale(2);
+  transform: rotate(-8deg);
   pointer-events: auto;  /* 可点击进入印谱 */
   cursor: pointer;
   z-index: 5;
 }
+.seal-inscription {
+  display: grid !important; place-content: center; text-align: center;
+  background: #922622; border: 3px double #edc2a6; color: #ffeeda;
+  font: bold 16px/1.02 serif;
+}
+.lobby-seal-avatar.seal-inscription { font-size: 12px; }
+.seal-cell-img.seal-inscription { font-size: 22px; }
 .seal-img {
   width: 100%; height: 100%;
   object-fit: contain;
@@ -3109,9 +3117,10 @@ button:disabled { opacity: .42; cursor: not-allowed; transform: none !important;
   .bp-header { align-items: flex-start; }
   .publish-actions, .cs-btn-group { flex-wrap: wrap; }
   .victory-publish-row { flex-wrap: nowrap; }
-  .victory-btn-text.next { min-width: 180px; }
+  .victory-btns { gap: 8px; }
+  .victory-btns .victory-btn-text.next { flex: 1; min-width: 0; padding-inline: 6px; white-space: normal; }
   .level-row { gap: 4px; }
-  .level-cell { width: 44px; min-width: 44px; }
+  .level-cell { width: 44px; min-width: 0; padding-inline: 2px; }
 }
 @media (orientation: landscape) and (max-height: 560px) {
   .ui-panel.overlay { align-items: flex-start; }
@@ -3171,6 +3180,8 @@ button:disabled { opacity: .42; cursor: not-allowed; transform: none !important;
 .hand-piece:not(.placed) {
   touch-action: none;
 }
+/* Let the button own the drag. Native image dragging cancels pointer events. */
+.hand-piece img { pointer-events: none; -webkit-user-drag: none; }
 .hand-piece .hand-dir-glyph {
   position: absolute;
   top: -4px;
@@ -3404,4 +3415,59 @@ button:disabled { opacity: .42; cursor: not-allowed; transform: none !important;
     transition: none;
     transform: none;
   }
+}
+
+/* 单机版：主操作与成绩始终先于扩展信息。 */
+#lobby-settings { font-size: 21px; min-width: 40px; min-height: 40px; }
+#btn-seal-book { min-height: 40px; color: var(--lc-gold-bright); }
+.lobby-sub-btn:disabled { opacity: .62; cursor: default; transform: none; }
+.lobby-sub-btn { min-height: 46px; }
+.lobby-profile-user, .lobby-user-meta { min-width: 0; }
+.lobby-nickname { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.v1-device-note { font-size: 12px; text-align: left; line-height: 1.55; color: #c3b5a0; margin: 8px 0; }
+.v1-result { color: #f6d992; text-align: center; font-size: 16px; line-height: 1.6; }
+.v1-result strong { display: block; color: #ffe6a1; font-size: 14px; }
+.v1-details { width: 100%; }
+.v1-details summary { cursor: pointer; padding: 4px; color: #d6bc8a; text-align: center; }
+.v1-share.victory-publish-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.v1-share .victory-btn-text { min-height: 40px; padding-inline: 14px; }
+.v1-tip { background: none; border: 0; color: #efd294; font-size: 12px; line-height: 1.35;
+  position: absolute; bottom: 4px; left: 0; min-height: 50px; pointer-events: auto;
+  text-align: center; width: 100%; padding: 4px 8px; cursor: pointer; }
+/* Keep all the buttons in the hand row, including at 320px. */
+.hand-pieces { align-items: center; gap: clamp(4px, 2vw, 10px); }
+.hand-pieces .skip-inline-btn, .hand-pieces #btn-confirm,
+.hand-pieces .skip-inline-btn:active, .hand-pieces #btn-confirm:is(:hover,:active) {
+  position: static; transform: none;
+}
+.hand-pieces .skip-inline-btn { flex-shrink: 0; padding-inline: 8px; }
+.hand-pieces .hand-piece { min-width: 0; height: auto; aspect-ratio: 1; }
+.victory-card > :not(.star-rays,.star-burst) { flex-shrink: 0; }
+.victory-card:has(#victory-seal) .victory-header { padding-inline: 32px; }
+.victory-score-block { flex-wrap: wrap; justify-content: center; }
+.victory-card .star-cond-cell { min-width: 0; }
+:lang(en) .lobby-brand-text .start-title { font-size: clamp(22px, 7.1vw, 31px); letter-spacing: 0; }
+:lang(en) .lobby-brand-text .start-subtitle, :lang(en) .hero-btn-badge { letter-spacing: .2px; }
+:lang(en) .hero-btn-title { letter-spacing: .4px; }
+.lobby-brand-text, .lobby-daily-left { min-width: 0; }
+.lobby-daily-btn { padding-inline: 10px; }
+@media (max-width: 430px) {
+  .victory-card { gap: 10px; }
+  .victory-card .v1-share .victory-btn-text { font-size: 13px; padding-inline: 8px; }
+  .victory-card .victory-score { font-size: 34px; }
+  .victory-score-label { letter-spacing: .3px; }
+  .lobby-card, .lobby-hero-zone { gap: 9px; }
+  .lobby-profile-bar { gap: 6px; padding-inline: 8px; }
+  .lobby-brand-row { gap: 8px; }
+  .lobby-brand-row .start-menu-logo { width: 44px; height: 44px; }
+}
+@media (max-width: 359px) {
+  #victory-seal { width: 38px; height: 38px; right: 10px; top: 10px; }
+  .hand-pieces { gap: 4px; }
+  .hand-pieces .hand-piece { max-width: 52px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lobby-hero-btn.start-btn, .victory-card, .victory-card *, .lobby-hero-btn * { animation: none !important; opacity: 1; }
+  #victory-seal { opacity: 1; }
+  .victory-card .star-rays, .victory-card .star-burst { display: none; }
 }

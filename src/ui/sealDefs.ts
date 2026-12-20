@@ -19,6 +19,15 @@ export const SEAL_TIERS: SealTierDef[] = [
   { tier: 6, id: 'zhengdao',   threshold: 40 },
   { tier: 7, id: 'tiandi',     threshold: 60 },
 ];
+/** The two highest tiers use their four-character inscription directly. */
+export function sealArtwork(id: string, name: string, className: string): string {
+  const inscription = id === 'zhengdao' ? '证道封神' : id === 'tiandi' ? '天地同寿' : '';
+  if (inscription) {
+    return `<span class="${className} seal-inscription" role="img" aria-label="${name}">${inscription.slice(0, 2)}<br>${inscription.slice(2)}</span>`;
+  }
+  return `<img class="${className}" src="${import.meta.env.BASE_URL}icons/seal/seal_${id}.png" alt="${name}">`;
+}
+
 
 /** C++ addPlatformWin 返回的升级结果 */
 export interface SealUpdate {

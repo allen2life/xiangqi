@@ -73,6 +73,23 @@ describe('SkillEffectPlayer.onStepClimax (R1: reduceMotion 不应静音命中反
   });
 });
 
+  it.each([false, true])('plays one launch and impact for a piercing volley (reduced motion %s)', async reduced => {
+    const player = new SkillEffectPlayer(INK_THEME);
+    players.push(player);
+    player.setReduceMotion(reduced);
+    const step = makeStep();
+    step.targets.push({ col: 4, row: 1, eid: 'e2' }, { col: 7, row: 5, eid: 'e3' });
+    step.resisted = [{ col: 4, row: 0 }];
+    const layer = new Container();
+    const done = vi.fn(), onHit = vi.fn(), onLaunch = vi.fn(), onRemove = vi.fn();
+    player.playSteps(layer, [step], [PieceType.CANNON], done, { onHit, onLaunch, onRemove });
+    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1), { timeout: 2500 });
+    expect(onLaunch).toHaveBeenCalledTimes(1);
+    expect(onHit).toHaveBeenCalledTimes(1);
+    expect(onRemove).toHaveBeenCalledTimes(1);
+    expect(layer.children).toHaveLength(0);
+  });
+
 describe('Turn timeline', () => {
   function setup() {
     const player = new SkillEffectPlayer(INK_THEME);

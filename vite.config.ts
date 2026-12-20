@@ -1,4 +1,6 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+import { readFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { execSync } from 'child_process';
 import path from 'path';
 
@@ -14,7 +16,42 @@ function buildHash(): string {
   }
 }
 
-export default defineConfig({
+// Pages receives only runtime assets. Do not follow public/tools or copy
+// arbitrary backups from the working tree. Vite bundles the engine with hashes.
+function pagesAssets(): Plugin {
+  return {
+    name: 'xiangqi-pages-assets',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_, bundle) {
+      const root = path.join(__dirname, 'public');
+      const files = ['manifest.webmanifest', 'logos/logo.jpg', 'logos/logo_xiangqi_128.jpg'];
+      for (const dir of ['audio', 'icons', 'icons/seal']) {
+        for (const file of readdirSync(path.join(root, dir), { withFileTypes: true })) {
+          if (file.isFile() && /\.(png|jpg|mp3|wav)$/.test(file.name)) files.push(`${dir}/${file.name}`);
+        }
+      }
+      for (let i = 1; i <= 20; i++) files.push(`levels/level_${1000 + i}.json`);
+      const digest = createHash('sha256');
+      for (const fileName of files) {
+        const source = readFileSync(path.join(root, fileName));
+        digest.update(source);
+        this.emitFile({ type: 'asset', fileName, source });
+      }
+      const assets = Object.keys(bundle).filter(name => name.startsWith('assets/'));
+      const cache = ['index.html', ...new Set([...assets, ...files])];
+      const worker = readFileSync(path.join(root, 'sw.js'), 'utf8');
+      const version = digest.update(JSON.stringify(cache)).update(worker).digest('hex').slice(0, 16);
+      this.emitFile({ type: 'asset', fileName: 'sw.js', source: worker
+        .replace('xiangqi-blast-v1', 'xiangqi-blast-' + version)
+        .replace('const PRECACHE = [];', `const PRECACHE = ${JSON.stringify(cache)};`) });
+    },
+  };
+}
+
+export default defineConfig(({ mode }) => ({
+  publicDir: mode === 'pages' ? false : 'public',
+  plugins: mode === 'pages' ? [pagesAssets()] : [],
   define: {
     // 未提交修改时标记 -dirty，避免版本号与已发布版本混淆
     __BUILD_HASH__: JSON.stringify(buildHash()),
@@ -24,7 +61,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),
-      'wasm': path.resolve(__dirname, 'engine/dist'),
+      'wasm': path.resolve(__dirname, mode === 'pages' ? 'public' : 'engine/dist'),
     },
   },
   server: {
@@ -40,6 +77,6 @@ export default defineConfig({
   },
   build: {
     target: 'es2020',
-    outDir: 'dist',
+    outDir: mode === 'pages' ? 'dist-pages' : 'dist',
   },
-});
+}));

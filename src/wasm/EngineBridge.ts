@@ -29,6 +29,22 @@ export interface UnitSpecView {
   provisionCost: number;  // 出征粮草消耗（英雄召唤/龙棋/地形为 0）
 }
 
+export interface FormationIntercept {
+  col: number;
+  row: number;
+  attackerCol: number;
+  attackerRow: number;
+  attackerType: PieceType;
+  step: number;
+}
+
+export interface FormationInspectResult {
+  danger: Point[];
+  intercepts: FormationIntercept[];
+  exhausted: Point[];
+  hits: { col: number; row: number; step: number; origin: Point; meeting: boolean }[];
+}
+
 export type EngineModule = {
   _malloc(size: number): number;
   _free(ptr: number): void;
@@ -172,6 +188,56 @@ export class EngineBridge {
       v => ({ col: v & 15, row: (v >> 4) & 15, step: (v >> 8) & 255,
         origin: visual ? { col: (v >> 16) & 15, row: (v >> 20) & 15 } : undefined,
         meeting: !!(v & (1 << 24)) }));
+  }
+
+  formationInspect(type: PieceType = PieceType.NONE, col = -1, row = -1): FormationInspectResult {
+    const empty: FormationInspectResult = { danger: [], intercepts: [], exhausted: [], hits: [] };
+    if (!this.m || !('_engine_formation_inspect' in this.m)) return empty;
+    const total = this.m.ccall('engine_formation_inspect', 'number',
+      ['number', 'number', 'number', 'number', 'number'],
+      [type, col, row, this.buf!, BUF_SIZE]) as number;
+    if (total < 4) return empty;
+    const heap = this.m.HEAP32;
+    const base = this.buf! / INT32;
+    const nDanger = heap[base];
+    const nIntercepts = heap[base + 1];
+    const nExhausted = heap[base + 2];
+    const nHits = heap[base + 3];
+    let p = base + 4;
+    const danger: Point[] = [];
+    for (let i = 0; i < nDanger && p < base + total; i++, p++) {
+      const v = heap[p];
+      danger.push({ col: v & 15, row: (v >> 4) & 15 });
+    }
+    const intercepts: FormationIntercept[] = [];
+    for (let i = 0; i < nIntercepts && p < base + total; i++, p++) {
+      const v = heap[p];
+      intercepts.push({
+        col: v & 15,
+        row: (v >> 4) & 15,
+        attackerCol: (v >> 8) & 15,
+        attackerRow: (v >> 12) & 15,
+        attackerType: ((v >> 16) & 15) as PieceType,
+        step: (v >> 20) & 255,
+      });
+    }
+    const exhausted: Point[] = [];
+    for (let i = 0; i < nExhausted && p < base + total; i++, p++) {
+      const v = heap[p];
+      exhausted.push({ col: v & 15, row: (v >> 4) & 15 });
+    }
+    const hits: { col: number; row: number; step: number; origin: Point; meeting: boolean }[] = [];
+    for (let i = 0; i < nHits && p < base + total; i++, p++) {
+      const v = heap[p];
+      hits.push({
+        col: v & 15,
+        row: (v >> 4) & 15,
+        step: (v >> 8) & 255,
+        origin: { col: (v >> 16) & 15, row: (v >> 20) & 15 },
+        meeting: !!(v & (1 << 24)),
+      });
+    }
+    return { danger, intercepts, exhausted, hits };
   }
 
   getResisted() {
@@ -621,6 +687,11 @@ export class EngineBridge {
     const len = this.m.ccall('engine_get_ruleset_hash', 'number', ['number', 'number'], [ptr, 64]) as number;
     if (len <= 0) return '';
     return Array.from(this.m.HEAPU8.subarray(ptr, ptr + len), b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  isLegacyRecord(): boolean {
+    if (!this.m || !('_engine_is_legacy_record' in this.m)) return false;
+    return this.m.ccall('engine_is_legacy_record', 'number', [], []) === 1;
   }
 
   getItemSoulCost(itemId: string): number {

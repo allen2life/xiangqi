@@ -145,9 +145,10 @@ export class DomUI implements UIBridge {
   // Lifecycle
   // ═══════════════════════════════════════════════════════════════
 
-  init(): void {
+  init(withInventory = true): void {
     this.hud.buildHUD();
-    this.hud.buildQuickBar();
+    if (withInventory) this.hud.buildQuickBar();
+    else document.getElementById('hud-lamp-slot')?.classList.add('hidden');
 
     // destroy() 给 ui-hand/ui-buttons 加了 hidden 类，重新进入战斗时必须移除，
     // 否则第二局起手牌区 display:none 不显示

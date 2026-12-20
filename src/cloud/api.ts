@@ -83,6 +83,7 @@ export interface ApiResponse<T = unknown> {
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<ApiResponse<T>> {
+  if (import.meta.env.MODE === 'pages') return { code: 1, message: 'Offline edition', httpStatus: 503 };
   const res = await fetch(`${BASE}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...options,

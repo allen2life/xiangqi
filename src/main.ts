@@ -1,6 +1,5 @@
 import { Application, Sprite } from 'pixi.js';
 import { GameScene } from './scenes/GameScene';
-import { SaveManager } from './core/SaveManager';
 import { createGradientTexture } from './utils/gradient';
 import { CONFIG } from './config';
 import { LoadingCoordinator, createOnceGuard } from './loading/LoadingCoordinator';
@@ -14,8 +13,6 @@ import { initRenderLoop, renderNow, RES_KEY } from './utils/renderLoop';
 void start();
 
 async function start(): Promise<void> {
-  persistInviteCode();
-
   const resources = {} as StartupResources;
   const loader = new StartupLoaderView();
   const coordinator = new LoadingCoordinator(
@@ -41,17 +38,6 @@ async function runStartup(
 
   await loader.dismiss();
   mountGame(resources.app);
-}
-
-function persistInviteCode(): void {
-  const params = new URLSearchParams(window.location.search);
-  const inviteCode = params.get('xq');
-  if (!inviteCode) return;
-
-  SaveManager.setInviteCode(inviteCode);
-  const url = new URL(window.location.href);
-  url.searchParams.delete('xq');
-  window.history.replaceState({}, '', url.toString());
 }
 
 /** 移动端检测：UA 含手机/平板，或触屏 + 窄边。 */

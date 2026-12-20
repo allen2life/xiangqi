@@ -13,23 +13,22 @@ import { WasmTurnManager, wasmToTsPiece, TS_PIECE_TO_WASM } from '../wasm/WasmTu
 import type { PieceObj } from '../wasm/WasmTurnManager';
 import { Camp as WasmCamp, PieceType as WasmPieceType, PIECE_NAMES as WasmPieceNames } from '../wasm/types';
 import type { RecruitSpawn } from '../wasm/types';
-import { SaveManager } from '../core/SaveManager';
+import { SaveManager, compareRuns } from '../core/SaveManager';
 import { engineBridge, loadEngine } from '../wasm/EngineBridge';
-import { getCurrentSealTier, getAuthoritativeStar3Wins, setServerStar3Wins, sealGoldReward, sealSoulReward, getClaimedTiers, markTierClaimed } from '../ui/sealDefs';
+import { getCurrentSealTier, addStar3Wins } from '../ui/sealDefs';
 import { preloadPieceIcons } from '../renderers/PieceRenderer';
 import { renderNow } from '../utils/renderLoop';
 import { TurnStatsRecorder, installTurnStats } from '../utils/turnStats';
 // Platform state queried from C++ via engineBridge
 import { AudioManager, PIECE_HIT_SOUNDS, getPentatonicRate } from '../audio/AudioManager';
-import { t, serverErrorMessage } from '../i18n';
+import { t } from '../i18n';
+import { ENEMY_PIECE_CHARS } from '../i18n/strings';
 import { BoardRenderer } from '../renderers/BoardRenderer';
 import { PieceRenderer, getPieceIconTexture } from '../renderers/PieceRenderer';
 import { IntersectionRenderer } from '../renderers/IntersectionRenderer';
 import type { PreviewTargetMarker } from '../renderers/IntersectionRenderer';
-import { CloudSyncUI } from '../cloud/CloudSyncUI';
-import { queryRank, getCoinBalance, walletGrant, getSealWins, getReplayByUser } from '../cloud/api';
 import { createLocalRecordBinding, type RecordBinding } from '../core/runBinding';
-import { persistGameRecord } from '../core/gameRecord';
+import { invitationQuery, parseInvitation, type Invitation } from '../core/challenge';
 import { SUMMON_ITEM_TO_PIECE } from '../core/itemCatalog';
 import { DomUI } from '../ui/DomUI';
 import type { UIBridge, PieceInfo, SettlementData } from '../ui/UIBridge';
@@ -41,7 +40,8 @@ import { CAMPAIGN_LEVEL_COUNT, getFormationName, getFormationTip } from '../conf
 import { copyToClipboard } from '../ui/utils/domHelpers';
 import { PIECE_LABELS } from '../ui/utils/pieceIcons';
 import { FtueController } from '../ui/controllers/FtueController';
-import { ReplayController, parseXqbrRecord } from '../ui/controllers/ReplayController';
+import type { ReplayController } from '../ui/controllers/ReplayController';
+import { checkReplayCompatibility } from '../ui/controllers/ReplayController';
 import type { XqbrRecord } from '../ui/controllers/ReplayController';
 import { ReplayPlaybackRunner } from '../ui/controllers/ReplayPlaybackRunner';
 
@@ -76,8 +76,9 @@ export class GameScene {
   private isAnimating = false;
   private currentLevel = 1;
   private debugMode = false;
-  /** V1-016: Challenge mode target score (null = normal mode) */
-  private challengeTargetScore: number | null = null;
+  private invitation?: Invitation;
+  private visited = false;
+  private settled = false;
   /** 每日全球同盘挑战日期 (YYYY-MM-DD)，普通局为 null */
   private dailyChallengeDate: string | null = null;
   /** 本局起始种子（用于免后端同局挑战链接） */
@@ -103,7 +104,6 @@ export class GameScene {
   private activeTouchTarget: Point | null = null;
   private activeLockedTarget: Point | null = null;
   private handDragCleanup: (() => void) | null = null;
-  private settledLoongSouls = 0;
   private animScore = 0;
   /** 当前回合内已发生的击杀步数，用于连击音高递增 */
   private comboStep = 0;
@@ -117,6 +117,8 @@ export class GameScene {
   private perKillScore = new Map<string, number>();
   /** 调试模式回合耗时统计（URL 带 debug=1 时启用，window.turnStats() 查看） */
   private turnStats = new TurnStatsRecorder();
+  private preserveIncompatibleSave = false;
+  private baseFormationInspect: ReturnType<WasmTurnManager['inspectFormation']> | null = null;
 
   constructor(app: Application) {
     this.app = app;
@@ -129,44 +131,60 @@ export class GameScene {
   //  Lifecycle
   // ═══════════════════════════════════════════════════════════════════
 
-  /** V1-016: Start a specific level directly (used by challenge mode). */
-  private beginLevel(level: number, seed?: number, configJson?: string, forceCampaign?: boolean): void {
-    this.dailyChallengeDate = null;
-    this.debugMode = false;
-    this.currentLevel = level;
-    this.replaySeed = seed;
-    this.replayConfig = configJson;
-    // 清空回放状态：挑战模式不是回放，init() 不应进入 replayPlay 分支
-    this.replayRunner?.destroy();
-    this.replayRunner = null;
-    this.pendingReplayRecord = null;
-    this.campaignMode = forceCampaign ?? !!configJson;
-    SaveManager.clearGameState();
-    this.ui.hideStartMenu();
-    void loadEngine();
-    this.showEnterBattle();
+  private get hasInventory(): boolean {
+    return !this.campaignMode && !this.invitation && !this.dailyChallengeDate && !this.debugMode && !this.pendingReplayRecord && !this.replayRunner;
   }
 
-  /** 启动每日全球同盘挑战（按日期固定确定性种子，全局玩家同一局） */
-  private beginDailyChallenge(dateStr: string): void {
-    this.dailyChallengeDate = dateStr;
-    this.challengeTargetScore = null;
-    this.debugMode = false;
-    this.currentLevel = 10;
-    this.replaySeed = dailyDateToSeed(dateStr);
+  private get runKey(): string {
+    return this.invitation ? invitationQuery(this.invitation) : this.dailyChallengeDate ?? '';
+  }
+
+  private openRun(level: number, campaign: boolean, invitation?: Invitation, date?: string, debug = false): void {
+    this.currentLevel = level;
+    this.campaignMode = campaign;
+    this.debugMode = debug;
+    this.dailyChallengeDate = date ?? null;
+    this.invitation = invitation;
+    this.replaySeed = invitation?.seed ?? (date ? dailyDateToSeed(date) : undefined);
     this.replayConfig = undefined;
-    this.replayRunner?.destroy();
-    this.replayRunner = null;
-    this.pendingReplayRecord = null;
-    this.campaignMode = false;
-    SaveManager.clearGameState();
+    this.preserveIncompatibleSave = false;
+    SaveManager.selectSlot(debug ? 'practice' : invitation ? 'challenge' : date ? 'daily' : campaign ? 'campaign' : 'endless');
     this.ui.hideStartMenu();
-    void loadEngine();
-    this.showEnterBattle();
+    if (campaign && level === 1) void this.init();
+    else this.showEnterBattle();
+  }
+
+  private shareRun(puzzle: boolean): void {
+    const d = this.lastSettlementData;
+    if (!d || d.endless || this.debugMode) return;
+    const title = d.dailyDate ? t('daily.levelTag', { date: d.dailyDate })
+      : t('victory.levelTag', { level: d.level }) + ' · ' + (d.formationName ?? '');
+    const query = invitationQuery({
+      date: d.dailyDate, level: d.level, campaign: this.campaignMode, seed: this.currentRunSeed,
+      target: puzzle ? undefined : { score: d.finalScore, stars: d.totalStars, turns: d.turnCount, pieces: d.usedPieces },
+    });
+    const url = `${location.origin}${location.pathname}?${query}`;
+    const details = puzzle ? t(d.level === 3 ? 'v1.horsePuzzle' : 'v1.puzzleText')
+      : `${'★'.repeat(d.totalStars)} · ${t('v1.result', { turns: d.turnCount, pieces: d.usedPieces ?? '–' })} · ${d.finalScore} pts`;
+    const text = `${t('game.name')} · ${title}\n${details}`;
+    const copy = async () => {
+      const ok = await copyToClipboard(`${text}\n${url}`);
+      if (ok) this.ui.showToast(t('invite.copied'), 2);
+      else window.prompt(t('v1.copy'), url);
+    };
+    if (navigator.share) {
+      void navigator.share({ title, text, url }).catch(error => {
+        if (error?.name !== 'AbortError') void copy();
+      });
+    } else void copy();
   }
 
   /** V1-015: Start replay playback mode — init engine with record's seed and auto-play actions. */
   private beginReplay(record: XqbrRecord): void {
+    if (!checkReplayCompatibility(record).playable) {
+      this.ui.showToast(t('replay.legacyUnsupported'), 4);
+      return;
+    }
     this.dailyChallengeDate = null;
     this.pendingReplayRecord = record;
     // 直接进入回放，不显示"进入战斗"动画；同时清空结算页状态，避免引擎状态变更后误用
@@ -179,7 +197,7 @@ export class GameScene {
     // 无 configJson → ENDLESS 模式（campaignMode=false，避免错误加载 JSON 导致手牌不匹配）
     this.campaignMode = !!record.configJson;
     this.isAnimating = false;  // 重置动画状态，避免上一局残留阻塞 tick
-    SaveManager.clearGameState();
+    SaveManager.selectSlot('practice');
     this.ui.hideStartMenu();
     this.ui.hideVictory();
     this.lastSettlementData = null;
@@ -202,6 +220,7 @@ export class GameScene {
     // 引擎兜底：选牌校验后的残余粮草不足（正常流程由选牌拦截，此处防御）
     if (placeRet === -7) this.ui.showToast(t('toast.noProvisions'), 1.5);
     if (placeRet === 0) {
+      this.saveCheckpoint();
       this.clearEnemyInspect();
       this.intersectionRenderer.clearSkillPreview();
       this.refreshUI();
@@ -242,217 +261,40 @@ export class GameScene {
   }
 
   start(): void {
-    const fullSave = SaveManager.loadGameState();
-    const hasCheckpoint = fullSave !== null && fullSave.phase !== GamePhase.GAME_OVER;
-
-    // 自动为首次访客生成持久身份，免口令弹窗直接可发榜/分享/挑战
+    SaveManager.selectSlot('campaign');
+    const newPlayer = !SaveManager.hasHash() && !SaveManager.hasRawSaveState() && SaveManager.getMaxLevel() === 0;
     SaveManager.ensureGuestIdentity();
-
-    // 初始化平台存档（含游客本地钱包/道具），确保主菜单能正确显示金币与龙魂
-    const hash = SaveManager.getHash();
-    engineBridge.platformInit(hash, '1');
-
-    // V1-012: 从服务端同步权威 star3 wins 计数（不阻塞主流程）
-    if (hash) {
-      getSealWins(hash)
-        .then(res => {
-          if (res.code === 0 && res.data) {
-            setServerStar3Wins(res.data.star3Wins);
-          }
-        })
-        .catch(() => { /* 离线兜底用 localStorage */ });
-
-      // 页面加载时同步服务端金币余额（仅本地为 0 时，避免覆盖宝箱等本地奖励）
-      if (engineBridge.getPlatformGold() === 0) {
-        getCoinBalance(hash)
-          .then(res => {
-            if (res.code === 0 && res.data && res.data.balance > 0) {
-              engineBridge.platformSetBalance(res.data.balance, 0);
-              engineBridge.platformSave();
-            }
-          })
-          .catch(() => { /* 离线时沿用本地 */ });
-      }
-    }
-
-    // V1-015: Check URL for replay code (?replay=XXXXXX) or daily board (?daily=YYYY-MM-DD)
-    const urlParams = new URLSearchParams(window.location.search);
-    const replayCode = urlParams.get('replay');
-    if (replayCode) {
-      window.history.replaceState({}, '', window.location.pathname);
-      const replayCtrl = this.replayCtrl = new ReplayController();
-      replayCtrl.showViewer(
-        replayCode,
-        // V1-016: Challenge — pass parsed record so seed can be extracted
-        (level, targetScore, record) => {
-          if (!SaveManager.hasHash()) {
-            this.ui.showToast(t('toast.syncFirst'), 3);
-            return;
-          }
-          const seed = record?.rngSeed;
-          const config = record?.configJson || undefined;
-          replayCtrl.showChallengeIntro(level, targetScore,
-            () => { this.challengeTargetScore = targetScore; this.beginLevel(level, seed, config); },
-            () => { this.start(); },
-          );
-        },
-        // V1-015: Watch Replay — frame-by-frame playback
-        (record) => { this.beginReplay(record); },
-      );
-      return;
-    }
-
-    const dailyParam = urlParams.get('daily');
-    if (dailyParam && /^\d{4}-\d{2}-\d{2}$/.test(dailyParam)) {
-      window.history.replaceState({}, '', window.location.pathname);
-      this.beginDailyChallenge(dailyParam);
-      return;
-    }
-
-    // 免后端同局挑战链接 (?challenge=1&lv=N&seed=S&target=T&mode=c)
-    if (urlParams.get('challenge') === '1') {
-      const lv = parseInt(urlParams.get('lv') || '0', 10);
-      const seed = parseInt(urlParams.get('seed') || '0', 10);
-      const target = parseInt(urlParams.get('target') || '0', 10);
-      const isCamp = urlParams.get('mode') === 'c';
-      window.history.replaceState({}, '', window.location.pathname);
-      if (lv >= 1 && seed > 0) {
-        const ctrl = new ReplayController();
-        ctrl.showChallengeIntro(lv, target,
-          () => { this.challengeTargetScore = target > 0 ? target : null; this.beginLevel(lv, seed, undefined, isCamp); },
-          () => { this.start(); },
-        );
-        return;
-      }
-    }
-
-    this.ui.onDailyChallenge = () => {
-      this.beginDailyChallenge(getTodayDateStr());
-    };
-
-    this.ui.onCopyChallengeLink = async () => {
-      const d = this.lastSettlementData;
-      const base = `${window.location.origin}${window.location.pathname}`;
-      const inviteUrl = this.dailyChallengeDate
-        ? `${base}?daily=${this.dailyChallengeDate}`
-        : `${base}?challenge=1&lv=${this.currentLevel}&seed=${this.currentRunSeed || ((this.currentLevel * 73856093 + 1) >>> 0)}&target=${d?.finalScore ?? 0}${this.campaignMode ? '&mode=c' : ''}`;
-      const title = d?.formationName ? `${d.level}·${d.formationName}` : `${this.currentLevel}`;
-      const text = this.dailyChallengeDate
-        ? DailyController.formatDailyShareText(this.dailyChallengeDate, d?.finalScore ?? 0, d?.totalStars ?? 0, d?.turnCount ?? 1)
-        : `🐉 ${t('game.name')} [${title}] ${d?.finalScore ?? 0} pts\n${inviteUrl}`;
-      const ok = await copyToClipboard(text);
-      this.ui.showToast(ok ? t('invite.copied') : t('replay.copyFail'), 2.2);
-    };
-
-    this.ui.onCloudSync = () => {
-      const syncUI = new CloudSyncUI(() => this.start());
-      syncUI.show();
-    };
+    engineBridge.platformInit(SaveManager.getHash(), '1');
+    this.lastSettlementData = null;
+    this.ui.onDailyChallenge = () => this.openRun(10, false, undefined, getTodayDateStr());
+    this.ui.onCopyChallengeLink = () => this.shareRun(false);
+    this.ui.onShareInvite = () => this.shareRun(true);
     this.ui.onBackpackOpen = () => {
-      this.syncServerGold();
+      if (!this.hasInventory || this.isAnimating || this.settled) return;
+      this.bankSouls();
+      this.saveCheckpoint();
       this.ui.showBackpack();
     };
-    this.ui.onSealBookOpen = () => {
-      this.ui.showSealBook();
-    };
-    // ── Leaderboard state ──
-    let lbTab: 'total' | 'level' = 'total';
-    let lbLevel = 1;
-    let lbGameType = 'main';
-    let lbPeriod = 'total';
+    this.ui.onSealBookOpen = () => this.ui.showSealBook();
 
-    this.ui.onLeaderboard = async () => {
-      lbTab = 'total'; lbLevel = 1; lbGameType = 'main'; lbPeriod = 'total';
-      this.refreshLeaderboard(lbTab, lbLevel, lbGameType, lbPeriod, true);
-    };
-
-    this.ui.onLeaderboardTabChange = (tab) => {
-      lbTab = tab; lbLevel = tab === 'level' ? 1 : 0;
-      this.refreshLeaderboard(lbTab, lbLevel, lbGameType, lbPeriod, !(tab === 'total'));
-    };
-
-    this.ui.onLeaderboardLevelChange = (level) => {
-      lbLevel = level;
-      this.refreshLeaderboard(lbTab, lbLevel, lbGameType, lbPeriod, true);
-    };
-
-    this.ui.onLeaderboardFilterChange = (gameType, period) => {
-      lbGameType = gameType; lbPeriod = period;
-      this.refreshLeaderboard(lbTab, lbLevel, lbGameType, lbPeriod, true);
-    };
-
-    this.ui.onLeaderboardCurrentLevel = () => {
-      lbTab = 'level'; lbLevel = this.currentLevel;
-      this.refreshLeaderboard('level', this.currentLevel, lbGameType, lbPeriod, true);
-    };
-
-    this.ui.onChallengePlayer = async (userHash: string, level: number) => {
-      this.ui.showToast(t('replay.loading'), 1.5);
-      const resp = await getReplayByUser(userHash, level);
-      if (resp.code !== 0 || !resp.data) {
-        this.ui.showToast(t('replay.notFound'), 2);
+    const params = new URLSearchParams(location.search);
+    const incoming = parseInvitation(params, CAMPAIGN_LEVEL_COUNT, getTodayDateStr(), dailyDateToSeed);
+    if (incoming) {
+      history.replaceState({}, '', location.pathname);
+      if (incoming !== 'invalid') {
+        // A daily link without a target is a regular attempt for that date.
+        const dailyOnly = incoming.date && !incoming.target && incoming.legacyScore === undefined;
+        this.openRun(incoming.level, incoming.campaign, dailyOnly ? undefined : incoming, incoming.date);
         return;
       }
-      const replayCtrl = this.replayCtrl = new ReplayController();
-      replayCtrl.showViewer(resp.data.code,
-        (lv, targetScore, record) => {
-          if (!SaveManager.hasHash()) { this.ui.showToast(t('toast.syncFirst'), 3); return; }
-          const seed = record?.rngSeed;
-          const config = record?.configJson || undefined;
-          replayCtrl.showChallengeIntro(lv, targetScore,
-            () => { this.challengeTargetScore = targetScore; this.beginLevel(lv, seed, config); },
-            () => { this.start(); },
-          );
-        },
-        (record) => { this.beginReplay(record); },
-      );
-    };
-
-    this.ui.onShareReplay = async () => {
-      const data = this.lastSettlementData;
-      if (!data) { this.ui.showToast(t('replay.shareFail'), 2); return; }
-      const replayCtrl = this.replayCtrl = new ReplayController();
-      // showLocalShare 内部先显示 loading 面板，再上传，再用本地数据渲染（不重复请求 getReplay）
-      await replayCtrl.showLocalShare(
-        this.currentLevel,
-        data.finalScore,
-        data.totalStars,
-        (lv, targetScore, record) => {
-          const seed = record?.rngSeed;
-          const config = record?.configJson || undefined;
-          replayCtrl.showChallengeIntro(lv, targetScore,
-            () => { this.challengeTargetScore = targetScore; this.beginLevel(lv, seed, config); },
-            () => { this.start(); },
-          );
-        },
-        (record) => { this.beginReplay(record); },
-        data.callout,
-      );
-    };
-
-    this.ui.onLeaderboardPublish = () => {
-      this.ui.showPublishPanel();
-    };
-    this.ui.onShowPublishHint = () => { this.ui.showPublishHint(); };
-    this.ui.onShowPublishPanel = () => { this.ui.showPublishPanel(); };
-    this.ui.showStartMenu((debugMode: boolean, startLevel: number, isCampaign?: boolean) => {
-      this.dailyChallengeDate = null;
-      this.debugMode = debugMode;
-      this.currentLevel = startLevel;
-      this.campaignMode = isCampaign ?? true;
-      // Reset replay/challenge state for normal game start
-      this.replaySeed = undefined;
-      this.replayConfig = undefined;
-      this.replayRunner?.destroy();
-      this.replayRunner = null;
-      this.pendingReplayRecord = null;
-      if (!(hasCheckpoint && startLevel === fullSave!.level)) {
-        SaveManager.clearGameState();
-      }
-      this.ui.hideStartMenu();
-      void loadEngine(); // pre-load WASM in background
-      this.showEnterBattle();
-    },);
+      this.ui.showToast(t('v1.invalidLink'), 4);
+    } else if (newPlayer && !this.visited) {
+      this.visited = true;
+      this.openRun(1, true);
+      return;
+    }
+    this.visited = true;
+    this.ui.showStartMenu((debug, level, campaign = true) => this.openRun(level, campaign, undefined, undefined, debug));
   }
 
   private showEnterBattle(): void {
@@ -465,7 +307,12 @@ export class GameScene {
       : formation
         ? `<div class="enter-battle-meta">「${formation}」</div>${tip ? `<div class="enter-battle-tip">${tip}</div>` : ''}`
         : '';
-    el.innerHTML = `<div class="glass-panel" style="width:min(300px,88vw);padding:28px 24px;text-align:center;border-radius:16px;"><div class="level-text">${t('battle.level', { level: this.currentLevel })}</div>${subHtml}<div class="battle-text">${t('battle.enter')}</div></div>`;
+    const target = this.invitation?.target;
+    const goal = target ? t('v1.goal', { stars: target.stars, turns: target.turns, pieces: target.pieces ?? '–', score: target.score })
+      : this.invitation?.legacyScore !== undefined ? t('v1.oldGoal', { score: this.invitation.legacyScore }) : '';
+    const heading = this.dailyChallengeDate ? t('start.btnDailyChallenge')
+      : t(this.hasInventory ? 'v1.endless' : 'battle.level', { level: this.currentLevel });
+    el.innerHTML = `<div class="glass-panel" style="width:min(320px,88vw);padding:28px 24px;text-align:center;border-radius:16px;"><div class="level-text">${heading}</div>${subHtml}<div class="battle-text">${goal || t('battle.enter')}</div></div>`;
     document.body.appendChild(el);
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     if (reducedMotion) {
@@ -478,9 +325,10 @@ export class GameScene {
 
   private async init(): Promise<void> {
     const cw = window.innerWidth, ch = window.innerHeight;
-    this.settledLoongSouls = 0;
+    this.settled = false;
     this.lastVictoryCallout = '';
-    this.ui.init();
+    this.currentRunSeed = this.replaySeed ?? ((this.currentLevel * 73856093 + 1) >>> 0);
+    this.ui.init(this.hasInventory);
 
     // 回放模式下禁用所有交互回调（手牌选择/预览点击/确认/重开），
     // 防止用户在回放过程中操作手牌、落子
@@ -497,24 +345,27 @@ export class GameScene {
       const idx = this.turnManager.hand.findIndex(h => h.id === p.id);
       if (idx >= 0) this.turnManager.selectHand(idx);
       this.refreshUI();
+      this.saveCheckpoint();
     };
     this.ui.onConfirm = isReplay ? null : () => this.onConfirm();
     this.ui.onSkipTurn = isReplay ? null : () => this.onSkipTurn();
-    this.ui.onRestart = isReplay ? null : () => { this.restart(); };
-    this.ui.onMenu = () => { this.cleanupScene(); this.start(); };
+    this.ui.onRestart = isReplay ? null : () => { if (!this.isAnimating && !this.settled) this.restart(); };
+    this.ui.onMenu = () => {
+      if (this.isAnimating || this.settled) return;
+      this.bankSouls();
+      this.saveCheckpoint();
+      this.cleanupScene();
+      this.start();
+    };
 
     this.ui.onBackpackItemsChanged = (loongSoulCount) => {
       this.loongLamp?.setCount(loongSoulCount ?? this.getDisplayedLoongSoulCount());
       this.ui.refreshQuickBar();  // 购买/锻造后即时刷新快捷栏（引擎库存已同步落盘）
     };
-    this.ui.onRunPublished = () => {
-      this.settledLoongSouls = this.turnManager.loongSoulsCollectedThisGame;
-      this.ui.setSessionEarnedLoongSouls(0);
-      this.loongLamp?.setCount(this.getDisplayedLoongSoulCount());
-    };
     this.ui.onBackpackUseItem = async (itemId) => {
-      DailyController.trackItemUse();
+      if (!this.hasInventory || this.isAnimating || this.settled) return false;
       if (itemId === 'undo') {
+        if (this.preserveIncompatibleSave) { this.ui.showToast(t('toast.saveArchiveFailedPreserved'), 4); return false; }
         const snapshot = SaveManager.loadPreviousTurnSnapshot();
         if (!snapshot) { this.ui.showToast(t('toast.undoNoPrev'), 1.5); return false; }
         if (this.turnManager.phase === GamePhase.GAME_OVER) { this.ui.showToast(t('toast.gameOver'), 1.5); return false; }
@@ -529,6 +380,8 @@ export class GameScene {
           this.ui.showToast(t('toast.cannotUndo'), 1.5);
           return false;
         }
+        // An undo cannot reclaim souls that the player has already banked.
+        restored.settledSouls = Math.max(restored.settledSouls, this.turnManager.settledSouls);
         const finalState = restored.exportState();
         if (!SaveManager.commitPaidUndo(finalState)) {
           try {
@@ -623,7 +476,15 @@ export class GameScene {
     this.intersectionLayer.addChild(this.intersectionRenderer.container);
     this.pieceLayer.addChild(this.pieceRenderer.container);
 
-    const fullSave = SaveManager.loadGameState();
+    const saved = SaveManager.loadGameState();
+    const matches = saved?.level === this.currentLevel && saved.gameResult === GameResult.NONE
+      && (saved.runKey ?? '') === this.runKey;
+    const fullSave = matches ? saved : null;
+    if (saved && !matches && !this.preserveIncompatibleSave) {
+      if (!saved.runKey && saved.usedPieces === undefined && !SaveManager.archiveIncompatibleGameState()) {
+        this.preserveIncompatibleSave = true;
+      } else if (!this.preserveIncompatibleSave) SaveManager.clearGameState();
+    }
     // Ensure engine and piece icons are ready before either restoring or creating a game.
     await Promise.all([loadEngine(), preloadPieceIcons()]);
     // Build the shared stroke atlases after loading the board icons.
@@ -637,6 +498,7 @@ export class GameScene {
       this.boardRenderer.draw(fullSave.boardCols, fullSave.boardRows);
       this.intersectionRenderer.renderAllIntersections(fullSave.boardCols, fullSave.boardRows);
       this.turnManager = WasmTurnManager.fromSaveData(fullSave, SaveManager.getHash());
+      if (!!engineBridge.formationPar !== this.campaignMode) throw new Error('save mode mismatch');
       // Edge case: all enemies dead but win not registered in C++
       const aliveEnemies = this.turnManager.enemyUnits.filter(u => u.alive && !u.isStatue).length;
       if (aliveEnemies === 0 && this.turnManager.gameResult === GameResult.NONE) {
@@ -647,15 +509,34 @@ export class GameScene {
       // Initialize platform state (gold, inventory, item definitions)
       engineBridge.platformInit(SaveManager.getHash(), '1');
       restoredSave = true;
+      this.preserveIncompatibleSave = false;
       } catch (error) {
         console.warn('[GameScene] archived incompatible save', error);
-        SaveManager.archiveIncompatibleGameState();
-        this.ui.showToast(t('toast.saveArchivedCompat'), 3);
+        const hadRawSave = SaveManager.hasRawSaveState();
+        const archived = SaveManager.archiveIncompatibleGameState();
+        if (archived) {
+          this.ui.showToast(t('toast.saveArchivedCompat'), 3.5);
+        } else if (hadRawSave) {
+          this.preserveIncompatibleSave = true;
+          this.ui.showToast(t('toast.saveArchiveFailedPreserved'), 5);
+        } else {
+          this.ui.showToast(t('toast.engineCompat'), 3);
+        }
+      }
+    } else if (!saved && SaveManager.hasRawSaveState()) {
+      const archived = SaveManager.archiveIncompatibleGameState();
+      if (archived) {
+        this.ui.showToast(t('toast.saveArchivedCompat'), 3.5);
+      } else {
+        this.preserveIncompatibleSave = true;
+        this.ui.showToast(t('toast.saveArchiveFailedPreserved'), 5);
       }
     }
     if (!restoredSave) {
-      // Clear stale save and start fresh
-      SaveManager.clearGameState();
+      // Clear stale save only if not preserving an un-archivable legacy save
+      if (!this.preserveIncompatibleSave) {
+        SaveManager.clearGameState();
+      }
       // Initialize platform state (gold, inventory, item definitions)
       const hash = SaveManager.getHash();
       engineBridge.platformInit(hash, '1');
@@ -686,7 +567,6 @@ export class GameScene {
           return;
         }
       }
-      this.currentRunSeed = this.replaySeed ?? ((this.currentLevel * 73856093 + 1) >>> 0);
       this.turnManager = new WasmTurnManager(this.currentLevel, this.replaySeed, levelConfig);
       if (binding) {
         this.turnManager.setRecordBinding(binding);
@@ -706,7 +586,7 @@ export class GameScene {
     this.loongLamp = new LoongLamp();
     const lampSlot = document.getElementById('hud-lamp-slot');
     if (lampSlot) lampSlot.appendChild(this.loongLamp.container);
-    this.loongLamp.show();
+    if (this.hasInventory) this.loongLamp.show();
     this.ui.setSessionEarnedLoongSouls(this.getUnsettledLoongSoulCount());
     this.loongLamp.setCount(this.getDisplayedLoongSoulCount());
     this.pieceRenderer.renderAll([...this.turnManager.enemyUnits, ...this.turnManager.hand]);
@@ -720,14 +600,32 @@ export class GameScene {
       setTimeout(() => { if (scene===this.effectPlayer && !this.isAnimating) this.checkStalemate(); }, 600);
     }
     this.ui.setPendingItemUsage(this.turnManager.pendingItemUsage.pendingUsage);
-    if (restoredSave) {
-      if (!SaveManager.loadTurnSnapshot()) SaveManager.initializeTurnSnapshots(this.turnManager.exportState());
-    } else {
-      SaveManager.initializeTurnSnapshots(this.turnManager.exportState());
-      this.saveCheckpoint();
+    if (!this.preserveIncompatibleSave) {
+      if (restoredSave) {
+        if (!SaveManager.loadTurnSnapshot()) SaveManager.initializeTurnSnapshots(this.turnManager.exportState());
+      } else {
+        SaveManager.initializeTurnSnapshots(this.turnManager.exportState());
+        this.saveCheckpoint();
+      }
     }
 
     this.ui.refreshQuickBar();
+    const goal = this.invitation?.target;
+    if (goal || this.invitation?.legacyScore !== undefined || this.campaignMode || this.dailyChallengeDate) {
+      const hint = document.createElement('button');
+      hint.className = 'v1-tip';
+      const goalText = goal ? t('v1.goal', { ...goal, pieces: goal.pieces ?? '–' })
+        : this.invitation?.legacyScore !== undefined ? t('v1.oldGoal', { score: this.invitation.legacyScore }) : '';
+      const name = this.campaignMode ? getFormationName(this.currentLevel)
+        : this.dailyChallengeDate ? t('daily.levelTag', { date: this.dailyChallengeDate }) : '';
+      const summary = goalText || (this.campaignMode
+        ? t('v1.guidance', { par: engineBridge.formationPar, max: engineBridge.turnLimit }) : '');
+      const caption = [name, summary].filter(Boolean).join(' · ');
+      const tip = this.campaignMode ? t('v1.starRules') : t('help.rule5');
+      hint.textContent = caption;
+      hint.addEventListener('click', () => { hint.textContent = hint.textContent === caption ? tip : caption; });
+      document.getElementById('ui-bottom-area')?.prepend(hint);
+    }
 
     // 调试统计：新一局/换关重置计时并开启第一回合；回放模式不记录
     this.turnStats.onSceneInit(!isReplay, this.currentLevel);
@@ -819,12 +717,11 @@ export class GameScene {
     // 接入屏幕震动目标 + reduced-motion 偏好
     this.effectPlayer.setShakeTarget(this.app.stage);
 
-    const enemyAlive = this.turnManager.enemyUnits.filter(u => u.alive && !u.isStatue).length;
     if (this.turnManager.recordPublishError === 'err.ruleset_outdated') {
       this.ui.showToast(t('toast.legacyResumeLocalOnly'), 5);
     } else if (this.turnManager.recordPublishError) {
       this.ui.showToast(t(this.turnManager.recordPublishError), 5);
-    } else this.ui.showToast(t('toast.levelStart', { level: this.currentLevel, count: enemyAlive }), 3);
+    }
     if (AudioManager.getInstance().getBgmVolume() > 0) AudioManager.getInstance().playBgm();
   }
 
@@ -851,6 +748,14 @@ export class GameScene {
     this.pieceRenderer.renderAll(units);
     this.intersectionRenderer.clearPreviewMarkers();
     // Add order badges to placed pieces on board (gold circle + black digit)
+    const selectedPiece = this.turnManager.phase === GamePhase.PLACE_PIECE && this.turnManager.selectedHandIndex >= 0
+      ? this.turnManager.hand[this.turnManager.selectedHandIndex]
+      : undefined;
+    const formationInspect = engineBridge.formationPar && (selectedPiece || this.turnManager.placed.length > 0)
+      ? this.turnManager.inspectFormation(selectedPiece?.pieceType)
+      : null;
+    this.baseFormationInspect = formationInspect;
+
     this.turnManager.placed.forEach((p, i) => {
       if (!p.position) return;
       const wrapper = this.pieceRenderer.getContainer(p.id);
@@ -873,7 +778,12 @@ export class GameScene {
       badge.x = Layout.pieceRadius*.68; badge.y = -Layout.pieceRadius*.68;
       wrapper.addChild(badge);
     });
-    if (!this.turnManager.unsealed) {
+    if (formationInspect) {
+      this.applyFormationBadges(formationInspect.intercepts, formationInspect.exhausted);
+    } else {
+      this.applyFormationBadges([], []);
+    }
+    if (!engineBridge.formationPar && !this.turnManager.unsealed) {
       this.intersectionRenderer.showForbiddenZones(this.turnManager.forbiddenZone.getAllZonePoints());
     } else {
       this.intersectionRenderer.showForbiddenZones([]);
@@ -895,15 +805,18 @@ export class GameScene {
       // Bug 2 fix: 选中的手牌落子阶段必须显示可落子黄点
       const validPoints = this.turnManager.getValidPlacements();
       this.intersectionRenderer.showValidPlacements(validPoints);
+      if (formationInspect && selectedPiece) {
+        const validSet = new Set(validPoints.map(v => `${v.col},${v.row}`));
+        this.intersectionRenderer.showFormationDangerPoints(
+          formationInspect.danger.filter(d => validSet.has(`${d.col},${d.row}`)),
+        );
+      } else {
+        this.intersectionRenderer.showFormationDangerPoints([]);
+      }
     }
     this.drawLoongFlames();
     // 命令式重建棋子/指示层不经过 gsap，手动补帧（渲染按需化后不再每帧重绘）
     renderNow();
-    // FTUE: contextual hints during level 1
-    if (FtueController.isActiveForLevel(this.currentLevel)) {
-      if (this.turnManager.phase === GamePhase.SELECT_HAND) FtueController.hintSelectHand();
-      else if (this.turnManager.phase === GamePhase.PLACE_PIECE) FtueController.hintPlacePiece();
-    }
   }
 
   /** Animate soul orbs flying from consumed flame positions to the LoongLamp. */
@@ -1106,7 +1019,8 @@ export class GameScene {
   }
 
   private getUnsettledLoongSoulCount(): number {
-    return Math.max(0, this.turnManager.loongSoulsCollectedThisGame - this.settledLoongSouls);
+    if (!this.hasInventory || !this.turnManager) return 0;
+    return Math.max(0, this.turnManager.loongSoulsCollectedThisGame - this.turnManager.settledSouls);
   }
 
   private getDisplayedLoongSoulCount(): number {
@@ -1117,7 +1031,15 @@ export class GameScene {
     const stormCharge = this.animatingStormCharge !== null ? this.animatingStormCharge : this.turnManager.stormCharge;
     const stormFrac = this.turnManager.MAX_STORM_CHARGE > 0 ? Math.min(1, stormCharge / this.turnManager.MAX_STORM_CHARGE) : 0;
     const enemyCount = this.turnManager.enemyUnits.filter(u => u.alive && !u.isStatue).length;
-    this.ui.updateHUD({ level: this.currentLevel, score: this.turnManager.score, enemyCount, stormProgress: stormFrac, stormActive: !engineBridge.formationPar, provisionsRemaining: this.turnManager.provisionsRemaining, provisionsLimit: this.turnManager.provisionsLimit, provisionsBonus: this.turnManager.provisionsBonus });
+    this.ui.updateHUD({
+      level: this.currentLevel,
+      modeLabel: this.invitation ? t('v1.hudFriend') : this.dailyChallengeDate ? t('v1.hudDaily')
+        : this.hasInventory ? t('v1.hudEndless') : undefined,
+      dailyLabel: this.dailyChallengeDate?.slice(5).replace('-', '/'),
+      score: this.turnManager.score, enemyCount, stormProgress: stormFrac, stormActive: !engineBridge.formationPar,
+      provisionsRemaining: this.turnManager.provisionsRemaining, provisionsLimit: this.turnManager.provisionsLimit,
+      provisionsBonus: this.turnManager.provisionsBonus,
+    });
     this.ui.setSessionEarnedLoongSouls(this.getUnsettledLoongSoulCount());
     this.loongLamp?.setCount(this.getDisplayedLoongSoulCount());
     // 粮草成本随棋子属性从引擎查（引擎唯一来源），供手牌左下角角标显示
@@ -1136,11 +1058,75 @@ export class GameScene {
   //  Input
   // ═══════════════════════════════════════════════════════════════════
 
+  private applyFormationBadges(
+    intercepts: { col: number; row: number }[],
+    exhausted: { col: number; row: number }[],
+  ): void {
+    for (const e of this.turnManager.enemyUnits) {
+      if (!e.alive || !e.position) continue;
+      const wrapper = this.pieceRenderer.getContainer(e.id);
+      if (!wrapper) continue;
+      const oldEx = wrapper.getChildByLabel?.('exhausted-badge');
+      if (oldEx) { oldEx.removeFromParent(); oldEx.destroy({ children: true }); }
+      const isEx = exhausted.some(ex => ex.col === e.position!.col && ex.row === e.position!.row);
+      const glyph = wrapper.getChildByLabel?.('glyph');
+      if (glyph) glyph.alpha = isEx ? 0.65 : (e.active ? 1 : 0.5);
+      if (isEx) {
+        const badge = new Container();
+        badge.label = 'exhausted-badge';
+        const bg = new Graphics();
+        bg.circle(0, 0, 7.5).fill({ color: CONFIG.COLORS.EXHAUSTED_BADGE, alpha: 0.92 }).stroke({ width: 1.2, color: 0xd0d7de, alpha: 0.85 });
+        const txt = new Text({
+          text: t('formation.exhaustedBadge'),
+          style: { fontSize: 8.5, fill: 0xffffff, fontFamily: 'Arial', fontWeight: '700' },
+        });
+        txt.anchor.set(0.5);
+        badge.addChild(bg, txt);
+        badge.x = -Layout.pieceRadius * 0.65;
+        badge.y = Layout.pieceRadius * 0.65;
+        wrapper.addChild(badge);
+      }
+    }
+    for (const p of this.turnManager.placed) {
+      if (!p.position) continue;
+      const wrapper = this.pieceRenderer.getContainer(p.id);
+      if (!wrapper) continue;
+      const oldDanger = wrapper.getChildByLabel?.('danger-badge');
+      if (oldDanger) { oldDanger.removeFromParent(); oldDanger.destroy({ children: true }); }
+      const isDoomed = intercepts.some(it => it.col === p.position!.col && it.row === p.position!.row);
+      if (isDoomed) {
+        const dBadge = new Container();
+        dBadge.label = 'danger-badge';
+        const dGfx = new Graphics();
+        dGfx.circle(0, 0, 8).fill({ color: CONFIG.COLORS.THREAT_LINE, alpha: 0.96 }).stroke({ width: 1.3, color: 0xffffff, alpha: 0.85 });
+        const dTxt = new Text({
+          text: t('formation.doomedBadge'),
+          style: { fontSize: 9, fill: 0xffffff, fontFamily: 'Arial', fontWeight: '700' },
+        });
+        dTxt.anchor.set(0.5);
+        dBadge.addChild(dGfx, dTxt);
+        dBadge.x = -Layout.pieceRadius * 0.65;
+        dBadge.y = Layout.pieceRadius * 0.65;
+        wrapper.addChild(dBadge);
+      }
+    }
+  }
+
+  private restoreBaseFormationBadges(): void {
+    if (!engineBridge.formationPar) return;
+    if (this.baseFormationInspect) {
+      this.applyFormationBadges(this.baseFormationInspect.intercepts, this.baseFormationInspect.exhausted);
+    } else {
+      this.applyFormationBadges([], []);
+    }
+  }
+
   private saveCheckpoint(): void {
-    // 回放模式不写入存档（避免覆盖用户真实进度）
-    if (this.replayRunner?.isReplay || this.pendingReplayRecord) return;
+    // 回放模式或已触发旧存档保护时不写入存档（避免覆盖用户真实进度）
+    if (this.replayRunner?.isReplay || this.pendingReplayRecord || this.preserveIncompatibleSave) return;
     if (this.turnManager.gameResult === GameResult.NONE) {
-      SaveManager.saveGameState(this.turnManager.exportState());
+      const snapshot = this.turnManager.exportState();
+      if (snapshot._wasmState?.length) SaveManager.saveGameState({ ...snapshot, runKey: this.runKey });
     }
   }
 
@@ -1176,7 +1162,7 @@ export class GameScene {
     });
   }
 
-  /** 触屏瞄准上移约 0.85 格，避免手指遮挡真实落子交叉点与预判标记 */
+  /** Only offset a drag from the hand. A tap on the board targets the actual intersection. */
   private getAimCoords(x: number, y: number, isTouch: boolean): { x: number; y: number } {
     if (!isTouch) return { x, y };
     return { x, y: y - Math.round((Layout.cellSize || 48) * 0.85) };
@@ -1204,10 +1190,11 @@ export class GameScene {
     const piece = idx >= 0 ? this.turnManager.hand[idx] : undefined;
     if (!piece || !isValid) {
       this.intersectionRenderer.clearSkillPreview();
+      this.restoreBaseFormationBadges();
       return;
     }
 
-    const previewKey = [piece.id,col,row,this.turnManager.placed.length,Layout.cellSize].join();
+    const previewKey = [piece.id,col,row,this.turnManager.placed.length,this.turnManager.unsealed ? 1 : 0,Layout.cellSize].join();
     if (this.intersectionRenderer.hasPreview(previewKey)) return;
     const range = piece.skill.getAttackRange({ col, row });
     this.intersectionRenderer.showSkillRange(range);
@@ -1222,15 +1209,39 @@ export class GameScene {
       this.intersectionRenderer.setAim(previewKey,getPieceIconTexture(piece.pieceType,true),{col,row},badges);
     };
     if (engineBridge.formationPar) {
-      const hits = engineBridge.formationPreview(TS_PIECE_TO_WASM[piece.pieceType] ?? WasmPieceType.NONE, col, row);
+      const inspect = this.turnManager.inspectFormation(piece.pieceType, col, row);
+      this.applyFormationBadges(inspect.intercepts, inspect.exhausted);
+      const hits = inspect.hits;
+      const selfIntercept = inspect.intercepts.find(i => i.col === col && i.row === row);
+      const allyIntercepts = inspect.intercepts.filter(i => !(i.col === col && i.row === row));
       const markers: PreviewTargetMarker[] = hits.map(p => ({ col: p.col, row: p.row, kind: 'kill' }));
       const general = this.turnManager.enemyUnits.find(u => u.alive && u.pieceType === PieceType.GENERAL);
-      const wins = hits.some(p => general?.position?.col === p.col && general.position.row === p.row);
-      const summary = wins ? t('formation.finish') : hits.length
-        ? t('formation.preview', { n: hits.length, pieces: new Set(hits.map(p => p.step)).size })
-        : t('formation.setup');
-      this.intersectionRenderer.showPreviewMarkers(col, row, markers, summary, hits.length ? 0xffd700 : 0x8de8dc);
+      const wins = !selfIntercept && hits.some(p => general?.position?.col === p.col && general.position.row === p.row);
+      const attackerChar = selfIntercept
+        ? (ENEMY_PIECE_CHARS[selfIntercept.attackerType] || PIECE_LABELS[selfIntercept.attackerType] || '')
+        : '';
+      const loss = allyIntercepts.length;
+      const summary = selfIntercept
+        ? t('formation.intercepted', { piece: attackerChar })
+        : loss > 0
+          ? (wins ? t('formation.finishWithLoss', { loss })
+            : hits.length ? t('formation.previewWithLoss', { n: hits.length, loss })
+            : t('formation.allyIntercepted', { n: loss }))
+          : wins ? t('formation.finish')
+          : hits.length ? t('formation.preview', { n: hits.length, pieces: new Set(hits.map(p => p.step)).size })
+          : t('formation.setup');
+      const badgeColor = selfIntercept ? CONFIG.COLORS.THREAT_LINE : loss > 0 ? 0xff9f43 : (hits.length ? 0xffd700 : 0x8de8dc);
+      this.intersectionRenderer.showPreviewMarkers(col, row, markers, summary, badgeColor);
       paths(hits);
+      if (inspect.intercepts.length > 0) {
+        this.intersectionRenderer.showThreatSources(
+          inspect.intercepts,
+          p => (p.col === col && p.row === row
+            ? piece.pieceType
+            : this.pieceRenderer.getContainerAt(p.col, p.row)?.label as PieceType | undefined),
+          hits,
+        );
+      }
       return;
     }
 
@@ -1387,6 +1398,7 @@ export class GameScene {
     this.activeLockedTarget = null;
     this.intersectionRenderer.clearReticle();
     this.intersectionRenderer.clearSkillPreview();
+    this.restoreBaseFormationBadges();
   }
 
   /** 从手牌区直接按下并拖入棋盘瞄准，抬手即落子 */
@@ -1421,6 +1433,7 @@ export class GameScene {
         this.activeLockedTarget = null;
         this.intersectionRenderer.clearReticle();
         this.intersectionRenderer.clearSkillPreview();
+        this.restoreBaseFormationBadges();
         renderNow();
         return;
       }
@@ -1438,6 +1451,7 @@ export class GameScene {
         this.activeLockedTarget = null;
         this.intersectionRenderer.clearReticle();
         this.intersectionRenderer.clearSkillPreview();
+        this.restoreBaseFormationBadges();
       }
       renderNow();
     };
@@ -1494,6 +1508,7 @@ export class GameScene {
         this.turnManager.removePlaced(removedId);
         const idx = this.turnManager.hand.findIndex(h => h.id === removedId);
         if (idx >= 0) this.turnManager.selectHand(idx);
+        this.saveCheckpoint();
         this.refreshUI(); return;
       }
       if (this.inspectEnemyAt(point.col, point.row)) {
@@ -1502,7 +1517,7 @@ export class GameScene {
     }
     if (this.turnManager.phase === GamePhase.PLACE_PIECE) {
       if (event.pointerType === 'touch') {
-        const aim = this.getAimCoords(event.global.x, event.global.y, true);
+        const aim = event.global;
         if (aim.y >= Layout.boardBottom) return;
         const mag = screenToLogicalMagnetic(aim.x, aim.y, this.activeLockedTarget);
         if (mag) {
@@ -1531,12 +1546,13 @@ export class GameScene {
   private onPointerMove(event: any): void {
     if (this.isAnimating) return;
     if (this.isTouchPlacing) {
-      const aim = this.getAimCoords(event.global.x, event.global.y, true);
+      const aim = event.global;
       if (aim.y >= Layout.boardBottom) {
         this.activeTouchTarget = null;
         this.activeLockedTarget = null;
         this.intersectionRenderer.clearReticle();
         this.intersectionRenderer.clearSkillPreview();
+        this.restoreBaseFormationBadges();
         renderNow();
         return;
       }
@@ -1553,6 +1569,7 @@ export class GameScene {
         this.activeLockedTarget = null;
         this.intersectionRenderer.clearReticle();
         this.intersectionRenderer.clearSkillPreview();
+        this.restoreBaseFormationBadges();
       }
       renderNow();
       return;
@@ -1562,6 +1579,7 @@ export class GameScene {
       this.intersectionRenderer.clearHover();
       this.intersectionRenderer.clearReticle();
       this.intersectionRenderer.clearSkillPreview();
+      this.restoreBaseFormationBadges();
       renderNow();
       return;
     }
@@ -1583,6 +1601,7 @@ export class GameScene {
         this.intersectionRenderer.clearReticle();
         this.intersectionRenderer.clearSkillPreview();
         this.intersectionRenderer.clearHover();
+        this.restoreBaseFormationBadges();
       }
       renderNow();
       return;
@@ -1598,12 +1617,12 @@ export class GameScene {
   private onPointerUp(event: any): void {
     if (this.isAnimating) return;
     if (!this.isTouchPlacing) return;
-    const isTouch = event.pointerType === 'touch';
-    const aim = this.getAimCoords(event.global.x, event.global.y, isTouch);
+    const aim = event.global;
     this.isTouchPlacing = false;
     this.activeLockedTarget = null;
     this.intersectionRenderer.clearReticle();
     this.intersectionRenderer.clearSkillPreview();
+    this.restoreBaseFormationBadges();
     renderNow();
 
     if (this.activeTouchTarget && aim.y < Layout.boardBottom) {
@@ -1634,15 +1653,13 @@ export class GameScene {
       return;
     }
     this.refreshUI();
-    const validPoints = this.turnManager.getValidPlacements();
-    this.intersectionRenderer.showValidPlacements(validPoints);
     this.checkStalemate();
   }
 
   /** 弹尽粮绝：要么用木牛流马加粮草，要么投降认输（引擎 force_defeat 走正常 LOSE 结算） */
   private showProvisionsExhaustedDialog(): void {
     document.getElementById('provisions-dialog')?.remove();
-    const hasWagon = engineBridge.getPlatformItemCount('provision_wagon') > 0;
+    const hasWagon = this.hasInventory && engineBridge.getPlatformItemCount('provision_wagon') > 0;
     const overlay = document.createElement('div');
     overlay.className = 'ui-panel overlay provisions-dialog';
     overlay.id = 'provisions-dialog';
@@ -1686,7 +1703,7 @@ export class GameScene {
     if (validPoints.length >= 1) return false;
 
     // 若已解禁，但全盘可用空位依然为 0，则无药可救
-    const hasUnseal = !this.turnManager.unsealed && engineBridge.getPlatformItemCount('unseal') > 0;
+    const hasUnseal = this.hasInventory && !this.turnManager.unsealed && engineBridge.getPlatformItemCount('unseal') > 0;
     this.showStalemateDialog(hasUnseal, validPoints.length, 1);
     return true;
   }
@@ -1735,7 +1752,7 @@ export class GameScene {
     if (this.isAnimating) return;
     const last = this.turnManager.placed[this.turnManager.placed.length - 1];
     if (last) this.intersectionRenderer.removeSkillRange(last.id);
-    if (this.turnManager.undoLastPlacement()) { this.refreshUI(); this.ui.showToast(t('toast.undoLast'), 1.5); }
+    if (this.turnManager.undoLastPlacement()) { this.saveCheckpoint(); this.refreshUI(); this.ui.showToast(t('toast.undoLast'), 1.5); }
   }
   private onSkipTurn(): void {
     if (this.isAnimating) return;
@@ -1746,8 +1763,11 @@ export class GameScene {
       this.checkGameOver();
       return;
     }
+    this.saveCheckpoint();
     this.refreshUI();
-    SaveManager.rotateTurnSnapshots(this.turnManager.exportState());
+    if (!this.preserveIncompatibleSave) {
+      SaveManager.rotateTurnSnapshots(this.turnManager.exportState());
+    }
     this.turnStats.startTurn(this.currentLevel);
     this.ui.showToast(t('toast.skipTurn'), 1.5);
   }
@@ -1796,10 +1816,16 @@ export class GameScene {
       this.perKillScore.clear();
       // 恢复 BGM（终局击杀高潮可能已压低）
       AudioManager.getInstance().restoreBgm();
-      this.intersectionRenderer.showForbiddenZones(this.turnManager.forbiddenZone.getAllZonePoints());
+      if (!engineBridge.formationPar && !this.turnManager.unsealed) {
+        this.intersectionRenderer.showForbiddenZones(this.turnManager.forbiddenZone.getAllZonePoints());
+      } else {
+        this.intersectionRenderer.showForbiddenZones([]);
+      }
       if (this.pendingResize) this.onResize(); else this.refreshUI();
       this.saveCheckpoint();
-      SaveManager.rotateTurnSnapshots(this.turnManager.exportState());
+      if (!this.preserveIncompatibleSave && this.turnManager.gameResult === GameResult.NONE) {
+        SaveManager.rotateTurnSnapshots(this.turnManager.exportState());
+      }
       // Delay settlement so the battle climax (shake/flash/vignette/slow-mo) has room to breathe
       const active = this.effectPlayer;
       setTimeout(() => { if (active===this.effectPlayer && !this.isAnimating) this.checkGameOver(); }, 350);
@@ -1828,16 +1854,15 @@ export class GameScene {
         && (prevStorm + enemyKillsThisTurn >= this.turnManager.MAX_STORM_CHARGE)
         && (this.turnManager.stormCharge < prevStorm + enemyKillsThisTurn);
       const flames = [...this.turnManager.consumedFlames];
-      const soulCount = this.turnManager.loongSoulsCollectedThisGame;
       // 结算后顺序（与引擎 after_resolve 一致）：招兵买马 → 龙魂（非阻塞飞行） → 风暴
       const afterRecruit = () => {
         if (stormRewarded) {
           this.ui.showToast(t('toast.stormHero'), 2.5);
         }
-        if (flames.length > 0) {
+        if (flames.length > 0 && this.hasInventory) {
           // 龙魂飞行不阻塞下一回合操控，光球飞抵后刷新灯笼
           this.playSoulFlight(flames, () => {
-            this.ui.setSessionEarnedLoongSouls(soulCount);
+            this.ui.setSessionEarnedLoongSouls(this.getUnsettledLoongSoulCount());
             this.loongLamp.setCount(this.getDisplayedLoongSoulCount());
             this.loongLamp.pulseArrival();
           });
@@ -1861,9 +1886,10 @@ export class GameScene {
     this.animatingStormCharge = this.turnManager.stormCharge;
     const audio = AudioManager.getInstance();
     const at = (p:Point) => this.pieceRenderer.getContainerAt(p.col,p.row);
-    const types = steps.map(s => s.playerPieceIndex===-1 ? PieceType.GENERAL :
-      s.playerPieceIndex===-2 ? PieceType.LOONG_PIECE :
-      this.turnManager.placed[s.playerPieceIndex]?.pieceType ?? PieceType.PAWN);
+    const types = steps.map(s => s.enemyInterceptType ? s.enemyInterceptType
+      : s.playerPieceIndex===-1 ? PieceType.GENERAL
+      : s.playerPieceIndex===-2 ? PieceType.LOONG_PIECE
+      : this.turnManager.placed[s.playerPieceIndex]?.pieceType ?? PieceType.PAWN);
     const generals = steps.map(s => s.targets.some(p=>p.eid && at(p)?.label===PieceType.GENERAL));
     const last = steps.reduce((n,s,i)=>s.targets.some(p=>p.eid) ? i : n,-1);
     const lastKill = generals[last] || !this.turnManager.enemyUnits.some(u=>u.alive && !u.isStatue) ? last : -1;
@@ -1879,7 +1905,7 @@ export class GameScene {
           document.querySelector('.bonus-title-overlay')?.remove();
           audio.duckBgm();
         }
-        audio.playBrush(types[i],step.playerPieceIndex===-1,getPentatonicRate(this.comboStep));
+        audio.playBrush(types[i],step.playerPieceIndex===-1,step.enemyInterceptType ? 0.85 : getPentatonicRate(this.comboStep));
       },
       onLaunch: i => {
         if (types[i]===PieceType.CANNON) audio.play('cannonFire');
@@ -1887,6 +1913,13 @@ export class GameScene {
       },
       onHit: i => {
         const step=steps[i], type=types[i], final=i===lastKill;
+        if (step.enemyInterceptType) {
+          audio.play(PIECE_HIT_SOUNDS[type] ?? 'hit-light', { rate: 0.92 });
+          this.haptic(6);
+          const victimPos = step.targets[0];
+          if (victimPos) this.showInterceptPop(victimPos.col, victimPos.row);
+          return;
+        }
         const kill=step.targets.some(p=>p.eid);
         const meeting=step.playerPieceIndex===-1;
         audio.play(step.targets.length || type===PieceType.LOONG_PIECE ? PIECE_HIT_SOUNDS[type] : 'hit-light',
@@ -1900,7 +1933,7 @@ export class GameScene {
           this.lastVictoryCallout=t('bonusKingslayer');
           this.showTitleDirectly('bonus_kingslayer',1500,850);
         } else if (kill && engineBridge.formationPar && steps.slice(0,i).some(prev=>
-            prev.playerPieceIndex>step.playerPieceIndex && prev.targets.some(p=>p.eid))) {
+            prev.playerPieceIndex>=0 && prev.playerPieceIndex>step.playerPieceIndex && prev.targets.some(p=>p.eid))) {
           this.lastVictoryCallout=t('formation.relay');
           this.showTitleDirectly('formation.relay',-1,650);
         } else if (kill) this.showBonusTitle(step,type);
@@ -1910,7 +1943,7 @@ export class GameScene {
         for (const p of step.targets) {
           const id=p.eid ?? p.aid;
           if (!id) continue;
-          if (!skipped) this.showScorePop(p.col,p.row,id);
+          if (!skipped && !step.enemyInterceptType) this.showScorePop(p.col,p.row,id);
           this.pieceRenderer.removePiece(id);
         }
         if (step.playerPieceIndex===-2) {
@@ -1922,7 +1955,7 @@ export class GameScene {
           wrapper?.getChildByLabel('shield')?.destroy();
           wrapper?.getChildByLabel('shield-badge')?.destroy({children:true});
         }
-        if (this.animatingStormCharge!==null) {
+        if (this.animatingStormCharge!==null && !step.enemyInterceptType) {
           this.animatingStormCharge+=step.targets.filter(p=>p.eid||p.aid).length;
           if (!skipped) this.refreshHUD();
         }
@@ -2300,6 +2333,25 @@ export class GameScene {
     }
   }
 
+  private showInterceptPop(col: number, row: number): void {
+    const pos = logicalToScreen(col, row);
+    const txt = new Text({
+      text: t('formation.interceptTag'),
+      style: { fontSize: 15, fill: CONFIG.COLORS.THREAT_LINE, fontFamily: 'Arial', fontWeight: 'bold', stroke: { color: 0x16090a, width: 3 } },
+    });
+    txt.anchor.set(0.5);
+    txt.x = pos.x;
+    txt.y = pos.y - 8;
+    this.pieceLayer.addChild(txt);
+    gsap.to(txt, {
+      y: this.effectPlayer.reduced ? txt.y : pos.y - 34,
+      alpha: 0,
+      duration: this.effectPlayer.reduced ? 0.16 : 0.45,
+      ease: 'power2.out',
+      onComplete: () => { txt.removeFromParent(); txt.destroy(); },
+    });
+  }
+
   private showScorePop(col: number, row: number, eid: string): void {
     const pos = logicalToScreen(col, row);
     // R2：飘分取引擎类别增量（buildPerKillScores），不再硬编码 150/200/100/-30
@@ -2338,200 +2390,84 @@ export class GameScene {
   // ═══════════════════════════════════════════════════════════════════
 
   private checkGameOver(): void {
-    if (this.turnManager.gameResult === GameResult.NONE) return;
-    const win = this.turnManager.gameResult === GameResult.WIN;
-    const isReplay = !!this.pendingReplayRecord || !!this.replayRunner?.isReplay;
-    // 回放/debug 模式跳过所有存档与奖励副作用，仅显示结算页
-    const skipRewards = win && (this.debugMode || isReplay);
-    if (win && !skipRewards) { AudioManager.getInstance().play('victory'); SaveManager.save(this.currentLevel + 1, this.turnManager.score); SaveManager.saveMaxLevel(this.currentLevel); }
     const tm = this.turnManager;
-    // ── 星星判据与最终分：引擎是唯一来源（含星奖励），TS 不再本地计算 ──
-    const stars: [boolean, boolean, boolean] = [
-      (tm.starMask & 1) !== 0,
-      (tm.starMask & 2) !== 0,
-      (tm.starMask & 4) !== 0,
-    ];
-    const totalStars = tm.totalStars;
-    const finalScore = tm.finalScore;
-    const totalScore = win && !skipRewards ? SaveManager.addRecord(this.currentLevel, finalScore) : SaveManager.getTotalScore();
-    let sealData: SettlementData['seal'];
-    if (win && !skipRewards) {
-      SaveManager.saveLevelStars(this.currentLevel, totalStars);
-      DailyController.trackLevelComplete();
-      DailyController.trackStarsEarned(totalStars);
-      void DailyController.trackWinStreak();
-      engineBridge.addPlatformWin(1);
-      // V1-010: 3星胜场计数驱动印章解锁（服务端权威，本地兜底显示）
-      let sealPromoted = false;
-      if (totalStars >= 3) {
-        const prevTier = getCurrentSealTier(getAuthoritativeStar3Wins()).tier;
-        // 乐观更新本地缓存（服务端在 publish 时已累加；这里仅 UI 即时反馈）
-        const optimisticWins = getAuthoritativeStar3Wins() + 1;
-        setServerStar3Wins(optimisticWins);
-        const newTier = getCurrentSealTier(optimisticWins).tier;
-        sealPromoted = newTier > prevTier;
-        if (sealPromoted) {
-          const claimed = getClaimedTiers();
-          if (!claimed.has(newTier)) {
-            const gold = sealGoldReward(newTier);
-            const soul = sealSoulReward(newTier);
-            // V1-013: 服务端幂等发放（失败则回退本地发放，保证玩家不丢奖）
-            const opId = `seal_tier_${newTier}_${SaveManager.getHash().slice(0, 16)}`;
-            walletGrant(SaveManager.getHash(), opId, gold, 'loong_soul', soul, 'seal_tier')
-              .then(res => {
-                if (res.code === 0 && res.data) {
-                  // 服务端已扣账，同步本地
-                  engineBridge.platformSetBalance(res.data.balance, 0);
-                  // 直接覆盖本地 loong_soul 数量
-                  const soulCount = res.data.inventory.loong_soul ?? soul;
-                  engineBridge.addPlatformItem('loong_soul', Math.max(0, soulCount - engineBridge.getPlatformItemCount('loong_soul')));
-                  engineBridge.platformSave();
-                  markTierClaimed(newTier);
-                  const rewardText = `${t('seal.rewardGold', { amount: String(gold) })} + ${t('seal.rewardSoul', { amount: String(soul) })}`;
-                  this.ui.showToast(t('seal.promoted', { reward: rewardText }), 3);
-                } else {
-                  // 降级：本地发放（兜底）
-                  engineBridge.grantGold(gold);
-                  engineBridge.addPlatformItem('loong_soul', soul);
-                  engineBridge.platformSave();
-                  markTierClaimed(newTier);
-                  const rewardText = `${t('seal.rewardGold', { amount: String(gold) })} + ${t('seal.rewardSoul', { amount: String(soul) })}`;
-                  this.ui.showToast(t('seal.promoted', { reward: rewardText }), 3);
-                }
-              })
-              .catch(() => {
-                // 网络失败：本地兜底发放
-                engineBridge.grantGold(gold);
-                engineBridge.addPlatformItem('loong_soul', soul);
-                engineBridge.platformSave();
-                markTierClaimed(newTier);
-                const rewardText = `${t('seal.rewardGold', { amount: String(gold) })} + ${t('seal.rewardSoul', { amount: String(soul) })}`;
-                this.ui.showToast(t('seal.promoted', { reward: rewardText }), 3);
-              });
-          }
-        }
-      }
-      sealData = { tier: getCurrentSealTier(getAuthoritativeStar3Wins()).tier, promoted: sealPromoted };
-    }
-    const data: SettlementData = {
-      level: this.currentLevel, piecesScore: tm.piecesScore, cityScore: tm.cityScore, statueScore: tm.statueScore, allyLostPenalty: tm.allyLostPenalty, comboGain: tm.comboGain, starBonus: tm.starBonus, maxKillsPerStep: tm.maxKillsPerStep, bonusScores: [...tm.bonusScores], levelMultiplier: tm.levelMultiplier, finalScore, totalScore, turnCount: tm.turnCount + (win ? 1 : 0), wagonCount: Math.floor(tm.provisionsBonus / 5), win, stars, totalStars, seal: sealData,
-      dailyDate: this.dailyChallengeDate ?? undefined,
-      formationName: !engineBridge.formationPar ? undefined : (getFormationName(this.currentLevel) || undefined),
-      callout: this.lastVictoryCallout || undefined,
-    };
-    if (win) {
-      if (!isReplay && this.dailyChallengeDate) {
-        DailyController.saveDailyChallengeResult(this.dailyChallengeDate, finalScore, totalStars, data.turnCount);
-      }
-      if (!isReplay) {
-        persistGameRecord(
-          tm.recordPublishError,
-          () => engineBridge.exportRecord(),
-          record => engineBridge.verifyRecord(record),
-          record => SaveManager.saveGameRecord(record),
-          () => SaveManager.clearGameRecord(),
-        );
-        this.lastSettlementData = data;
-      }
-      // 回放模式：onNext=重播, onRestart=挑战这局, onMenu=回主页
-      const onQuit = () => { this.cleanupScene(); this.start(); };
-      if (isReplay) {
-        const replayRecord = this.replayRunner?.currentRecord ?? this.pendingReplayRecord;
-        const onReplayAgain = () => {
-          this.replayRunner?.destroy();
-          if (replayRecord) this.beginReplay(replayRecord);
-          else { this.cleanupScene(); this.start(); }
-        };
-        const onChallenge = () => {
-          const seed = replayRecord?.rngSeed;
-          const config = replayRecord?.configJson || undefined;
-          new ReplayController().showChallengeIntro(data.level, data.finalScore,
-            () => { this.challengeTargetScore = data.finalScore; this.beginLevel(data.level, seed, config); },
-            onQuit,
-          );
-        };
-        this.ui.showVictory(data, onReplayAgain, onChallenge, onQuit, true);
-      } else {
-        const showVictoryNow = () => {
-          this.ui.showVictory(data, () => this.nextLevel(), () => this.restart(), onQuit);
-          if (FtueController.isActiveForLevel(this.currentLevel)) FtueController.hintVictory();
-          if (this.challengeTargetScore !== null) {
-            const target = this.challengeTargetScore;
-            this.challengeTargetScore = null;
-            setTimeout(() => {
-              new ReplayController().showChallengeResult(finalScore, target, () => { this.cleanupScene(); this.start(); });
-            }, 600);
-          }
-        };
-        // 先弹宝箱三选一，领完奖励再展示完整结算成绩单（避免结算卡刚弹 1.2s 就被打断）
-        setTimeout(() => {
-          this.ui.showTreasureChest(this.currentLevel, data.finalScore, showVictoryNow);
-        }, 350);
-      }
-    } else {
-      // Engine LOSE triggers: force_defeat（弹尽粮绝投降）或无可落子位置
+    if (tm.gameResult === GameResult.NONE || this.settled) return;
+    this.settled = true;
+    const isReplay = !!this.pendingReplayRecord || !!this.replayRunner?.isReplay;
+    const normal = !isReplay && !this.debugMode && !this.invitation;
+    const onQuit = () => { this.cleanupScene(); this.start(); };
+    if (!this.preserveIncompatibleSave && !isReplay) SaveManager.clearGameState();
+    if (tm.gameResult !== GameResult.WIN) {
       AudioManager.getInstance().playDefeat();
-      const defeatReason = engineBridge.turnLimit && tm.turnCount >= engineBridge.turnLimit
+      const reason = engineBridge.turnLimit && tm.turnCount >= engineBridge.turnLimit
         ? t('formation.timeout') : tm.recordPublishError === 'err.surrendered'
-        ? t('defeat.reasonSurrendered')
-        : t('defeat.reasonNoMove');
-      if (!isReplay) {
-        void DailyController.grantConsolationGold(this.currentLevel);
-        DailyController.resetWinStreak();
-      }
-      const onQuit = () => { this.cleanupScene(); this.start(); };
-      this.ui.showDefeat(isReplay ? onQuit : () => this.restart(), onQuit, defeatReason);
+        ? t('defeat.reasonSurrendered') : t('defeat.reasonNoMove');
+      this.ui.showDefeat(isReplay ? onQuit : () => this.restart(), onQuit, reason);
+      return;
     }
+    AudioManager.getInstance().play('victory');
+    const stars: [boolean, boolean, boolean] = [!!(tm.starMask & 1), !!(tm.starMask & 2), !!(tm.starMask & 4)];
+    const result = { stars: tm.totalStars, score: tm.finalScore, turns: tm.turnCount + 1, pieces: tm.usedPieces };
+    const data: SettlementData = {
+      level: this.currentLevel, piecesScore: tm.piecesScore, cityScore: tm.cityScore,
+      statueScore: tm.statueScore, allyLostPenalty: tm.allyLostPenalty, comboGain: tm.comboGain,
+      starBonus: tm.starBonus, maxKillsPerStep: tm.maxKillsPerStep, bonusScores: [...tm.bonusScores],
+      levelMultiplier: tm.levelMultiplier, finalScore: result.score, totalScore: 0,
+      turnCount: result.turns, usedPieces: result.pieces, wagonCount: Math.floor(tm.provisionsBonus / 5),
+      win: true, stars, totalStars: result.stars, dailyDate: this.dailyChallengeDate ?? undefined,
+      formationName: this.campaignMode ? getFormationName(this.currentLevel) : undefined,
+      callout: this.lastVictoryCallout || undefined, endless: this.hasInventory,
+      campaignFinished: normal && this.campaignMode && this.currentLevel === CAMPAIGN_LEVEL_COUNT,
+    };
+    if (this.invitation) {
+      const { target, legacyScore } = this.invitation;
+      const diff = target ? compareRuns(result, target) : legacyScore !== undefined ? result.score - legacyScore : null;
+      data.challengeStatus = t(diff === null ? 'v1.solved' : diff > 0 ? 'v1.beat' : diff < 0 ? 'v1.behind' : 'v1.tie');
+    } else if (normal && this.dailyChallengeDate) {
+      data.personalBest = DailyController.saveDailyChallengeResult(this.dailyChallengeDate,
+        result.score, result.stars, result.turns, result.pieces);
+    } else if (normal) {
+      data.unlockEndless = this.campaignMode && this.currentLevel === 5 && SaveManager.getMaxLevel() < 5;
+      data.personalBest = SaveManager.completeLevel(this.currentLevel, result);
+      data.totalScore = SaveManager.getTotalScore();
+      if (result.stars === 3) {
+        const wins = addStar3Wins(1);
+        const tier = getCurrentSealTier(wins);
+        data.seal = { tier: tier.tier, promoted: wins === tier.threshold };
+      }
+      if (this.campaignMode && this.currentLevel === 1) FtueController.markDone();
+    }
+
+    this.lastSettlementData = data;
+    const show = () => this.ui.showVictory(data, () => this.nextLevel(), () => this.restart(), onQuit, isReplay);
+    if (this.hasInventory) this.ui.showTreasureChest(this.currentLevel, result.score, show);
+    else show();
   }
 
-  // ═══════════════════════════════════════════════════════════════════
-  //  Leaderboard
-  // ═══════════════════════════════════════════════════════════════════
-
-  private async refreshLeaderboard(tab: 'total' | 'level', level: number, gameType: string, period: string, showLoading: boolean): Promise<void> {
-    if (showLoading) {
-      this.ui.showLeaderboard([], null, 0, tab, level, gameType, period, true);
-    }
-    try {
-      const userHash = SaveManager.getHash();
-      const res = await queryRank(gameType, tab === 'total' ? 0 : level, period, userHash);
-      if (res.code === 0 && res.data) {
-        this.ui.showLeaderboard(res.data.list, res.data.userRank ?? null, res.data.nextSortAt, tab, level, gameType, period, false);
-      } else {
-        this.ui.showToast(serverErrorMessage(res.errCode, 'toast.networkError'), 2);
-        this.ui.hideLeaderboard();
-      }
-    } catch {
-      this.ui.showToast(t('toast.networkError'), 2);
-      this.ui.hideLeaderboard();
-    }
-  }
-
-  // ═══════════════════════════════════════════════════════════════════
-  //  Navigation
-  // ═══════════════════════════════════════════════════════════════════
-
-  restart(): void { SaveManager.clearGameState(); this.cleanupScene(); void this.init(); }
-  private nextLevel(): void {
-    this.dailyChallengeDate = null;
-    this.replaySeed = undefined;
-    this.replayConfig = undefined;
-    SaveManager.clearGameState();
+  restart(): void {
+    if (!this.preserveIncompatibleSave) SaveManager.clearGameState();
     this.cleanupScene();
-    this.currentLevel++;
-    if (this.currentLevel > CAMPAIGN_LEVEL_COUNT) this.campaignMode = false;
-    SaveManager.save(this.currentLevel, this.turnManager.score);
     void this.init();
   }
 
-  private syncServerGold(): void {
-    const hash = SaveManager.getHash();
-    if (!hash) return;
-    getCoinBalance(hash).then(d => {
-      if (d.code === 0 && d.data && d.data.balance !== undefined) {
-        engineBridge.platformSetBalance(d.data.balance, 0);
-      }
-    }).catch(() => {});
+  private nextLevel(): void {
+    if (this.invitation || this.dailyChallengeDate) { this.restart(); return; }
+    this.cleanupScene();
+    if (this.campaignMode && this.currentLevel === CAMPAIGN_LEVEL_COUNT) {
+      this.openRun(SaveManager.getEndlessLevel(), false);
+      return;
+    }
+    this.currentLevel++;
+    void this.init();
+  }
+
+  private bankSouls(): void {
+    const amount = this.getUnsettledLoongSoulCount();
+    if (amount <= 0) return;
+    engineBridge.collectLoongSouls(amount);
+    this.turnManager.settledSouls = this.turnManager.loongSoulsCollectedThisGame;
+    engineBridge.platformSave();
+    this.ui.setSessionEarnedLoongSouls(0);
   }
 
   private cleanupScene(): void {
@@ -2541,15 +2477,7 @@ export class GameScene {
     this.replayRunner?.destroy();
     this.replayRunner = null;
     this.pendingReplayRecord = null;
-    // Collect any unsettled loong souls into platform inventory before
-    // destroying the scene. Without this, souls collected during the game
-    // but never "settled" (via backpack open or run publish) are lost.
-    const unsettled = this.getUnsettledLoongSoulCount();
-    if (unsettled > 0) {
-      engineBridge.collectLoongSouls(unsettled);
-      this.settledLoongSouls = this.turnManager?.loongSoulsCollectedThisGame ?? 0;
-      engineBridge.platformSave();
-    }
+    this.bankSouls();
     this.pendingResize=false;
     this.effectPlayer.destroy();
     AudioManager.getInstance().restoreBgm();

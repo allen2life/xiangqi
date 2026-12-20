@@ -1,10 +1,11 @@
 import { Container, Graphics, Text, Sprite, type Texture } from 'pixi.js';
 import gsap from 'gsap';
 import { CONFIG } from '../config';
-import { logicalToScreen } from '../utils/coord';
+import { lastOnRay, logicalToScreen } from '../utils/coord';
 import { Layout } from '../ui/Layout';
 import { PieceType, type Point } from '../core/types';
 import { renderNow } from '../utils/renderLoop';
+import { getPieceIconTexture } from './PieceRenderer';
 
 export enum IntersectionState {
   NONE,
@@ -23,6 +24,7 @@ export interface PreviewTargetMarker {
 }
 
 const PREVIEW_KEY = '__preview__';
+type CannonPath = {x:number; y:number; dx:number; dy:number; peak:number};
 
 /**
  * Unified cross-point state manager.
@@ -40,13 +42,17 @@ export class IntersectionRenderer {
   private idleGfx = new Graphics();
   private forbiddenGfx = new Graphics();
   private validGfx = new Graphics();
+  private formationDangerGfx = new Graphics();
   private enemyThreatGfx = new Graphics();
+  private threatSourceGfx = new Graphics();
   private skillGfx = new Graphics();
   private previewMarkerGfx = new Graphics();
   private hoverGfx = new Graphics();
   private reticleGfx = new Graphics();
   private previewBadge = new Container();
   private previewOrder = new Container();
+  private cannonLayer = new Container();
+  private stopCannonPreview?: () => void;
   private aimPiece = new Sprite();
   private previewKey = '';
   private hiddenBadges: Container[] = [];
@@ -88,14 +94,17 @@ export class IntersectionRenderer {
     // Above-piece layer
     this.container.addChild(
       this.validGfx,
+      this.formationDangerGfx,
       this.enemyThreatGfx,
       this.skillGfx,
       this.previewMarkerGfx,
+      this.threatSourceGfx,
       this.previewOrder,
       this.hoverGfx,
       this.eliminatingLayer,
       this.reticleGfx,
       this.aimPiece,
+      this.cannonLayer,
       this.previewBadge,
     );
   }
@@ -311,6 +320,77 @@ export class IntersectionRenderer {
     }
   }
 
+  private animateCannons(paths: CannonPath[], texture:Texture) {
+    const layer = this.cannonLayer;
+    const cell = Layout.cellSize;
+    const flights = paths.map(path => {
+      const shadow = new Sprite(texture);
+      // A narrow dark edge keeps the gold strokes readable on the wood board.
+      const edge = new Sprite(texture);
+      const glyph = new Sprite(texture);
+      shadow.anchor.set(.5);
+      edge.anchor.set(.5);
+      edge.tint = 0x341a09;
+      glyph.anchor.set(.5);
+      shadow.tint = 0x100e0a;
+      layer.addChild(shadow);
+      return { ...path, shadow, edge, glyph };
+    });
+    for (const f of flights) layer.addChild(f.edge, f.glyph);
+    layer.visible = false;
+    let start = performance.now();
+    let pause = 0;
+    let last = -Infinity;
+    let frame = 0;
+    const draw = (now:number) => {
+      const elapsed = Math.max(0, now - start);
+      const t = elapsed / 1050;
+      if (t >= 1) {
+        if (layer.visible) {
+          layer.visible = false;
+          renderNow();
+        }
+        pause = window.setTimeout(() => {
+          start = performance.now();
+          last = -Infinity;
+          frame = requestAnimationFrame(draw);
+        }, 490);
+        return;
+      }
+      frame = requestAnimationFrame(draw);
+      // Cap full-board redraws during a long hover.
+      const tick = Math.floor(elapsed * 30 / 1000);
+      if (tick === last) return;
+      last = tick;
+      layer.visible = true;
+      for (const {x,y,dx,dy,peak,shadow,edge,glyph} of flights) {
+        const h = Math.sin(Math.PI * .5 * (t < peak ? t / peak : (1-t) / (1-peak)));
+        const px = x + dx*t, py = y + dy*t;
+        const alpha = Math.min(1, t / Math.min(.22, peak), (1-t) / Math.min(.16, 1-peak));
+        const lift = cell*h;
+        shadow.position.set(px + .27*lift, py + .42*lift);
+        shadow.scale.set(cell*(.62-.09*h)/texture.width);
+        shadow.alpha = alpha*(.65-.16*h);
+        glyph.position.set(px, py - .15*lift);
+        const scale = cell*(.37+.69*h)/texture.width;
+        glyph.scale.set(scale, scale*(1-.09*h));
+        glyph.skew.x = -.09*Math.sign(dx)*h;
+        glyph.alpha = alpha;
+        edge.position.set(glyph.x + cell*.012, glyph.y + cell*.028);
+        edge.scale.copyFrom(glyph.scale);
+        edge.skew.x = glyph.skew.x;
+        edge.alpha = .82*alpha;
+      }
+      renderNow();
+    };
+    frame = requestAnimationFrame(draw);
+    this.stopCannonPreview = () => {
+      clearTimeout(pause);
+      cancelAnimationFrame(frame);
+      for (const sprite of layer.removeChildren()) sprite.destroy();
+    };
+  }
+
   /** Draw only routes confirmed by the engine. Update occupancy between waves. */
   showRoutes(origin:Point, type:PieceType, range:Point[],
     hits:(Point & {step:number; origin?:Point; meeting?:boolean})[],
@@ -322,7 +402,21 @@ export class IntersectionRenderer {
       (same(p,origin) || !!lookup(p));
     const r=Layout.pieceRadius;
     const traced=new Set<string>();
+    const flights: CannonPath[] = [];
+    const cannon = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ? undefined : getPieceIconTexture(PieceType.CANNON,true);
     const route=(from:Point,to:Point,kind:PieceType,step:number,meeting=false)=>{
+      if (kind===PieceType.CANNON) {
+        // Keep every capture marker, but trace just one shot per direction.
+        const contacts = hits.filter(h => h.origin && same(h.origin,from));
+        const end = lastOnRay(from,to,contacts);
+        if (end) {
+          if (end.step !== step || !same(end,to)) return;
+        } else if (same(from,origin)) {
+          const edge = lastOnRay(from,to,range);
+          if (edge && !same(edge,to)) return;
+        }
+      }
       const key=[from.col,from.row,to.col,to.row,step].join();
       if (traced.has(key)) return;
       traced.add(key);
@@ -334,12 +428,17 @@ export class IntersectionRenderer {
         const c=pos(p);
         g.circle(c.x,c.y,platform?r+2:4).stroke({color,width:2});
       };
-      let arch=0;
       if (kind===PieceType.CANNON) {
         const dist=Math.max(Math.abs(dx),Math.abs(dy));
         for(let i=1;i<dist;i++) {
           const p={col:from.col+Math.sign(dx)*i,row:from.row+Math.sign(dy)*i};
-          if (occupied(p,step)) { mark(p,true); arch=r*1.25; break; }
+          if (!occupied(p,step)) continue;
+          mark(p,true);
+          if (cannon) {
+            flights.push({x:a.x,y:a.y,dx:b.x-a.x,dy:b.y-a.y,peak:i/dist});
+            return;
+          }
+          break;
         }
       }
       if(kind===PieceType.HORSE) mark({col:from.col+Math.trunc(dx/2),row:from.row+Math.trunc(dy/2)});
@@ -347,8 +446,8 @@ export class IntersectionRenderer {
       const n=Math.max(3,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)/6));
       g.moveTo(a.x,a.y);
       for(let j=1;j<=n;j++) {
-        const t=j/n, bend=Math.sin(Math.PI*t)*arch;
-        const x=a.x+(b.x-a.x)*t+(dx?0:bend), y=a.y+(b.y-a.y)*t-(dx?bend:0);
+        const t=j/n;
+        const x=a.x+(b.x-a.x)*t, y=a.y+(b.y-a.y)*t;
         if(indirect && j%2===0) g.moveTo(x,y); else g.lineTo(x,y);
       }
       g.stroke({width:w,color,alpha:.84});
@@ -398,20 +497,125 @@ export class IntersectionRenderer {
       } else if (![PieceType.PAWN,PieceType.ADVISOR,PieceType.GENERAL,PieceType.HORSE,PieceType.ELEPHANT].includes(type)) continue;
       route(origin,p,type,0);
     }
+    if (cannon && flights.length) this.animateCannons(flights,cannon);
   }
 
   clearPreviewMarkers(): void {
+    this.stopCannonPreview?.();
+    this.stopCannonPreview = undefined;
     this.previewKey='';
     this.aimPiece.visible=false;
     for (const badge of this.hiddenBadges) if (!badge.destroyed) badge.visible=true;
     this.hiddenBadges=[];
     for (const child of this.previewOrder.removeChildren()) child.destroy();
     this.previewMarkerGfx.clear();
+    this.threatSourceGfx.clear();
     while (this.previewBadge.children.length > 0) {
       const child = this.previewBadge.children[0];
       child.removeFromParent();
       child.destroy();
     }
+  }
+
+  /** Show restrained pale-red danger halos on legal points threatened by enemies (PLACE_PIECE only). */
+  showFormationDangerPoints(points: Point[]): void {
+    this.formationDangerGfx.clear();
+    const outerR = Math.max(12, (Layout.pieceRadius || 20) * 0.56);
+    for (const p of points) {
+      const pos = logicalToScreen(p.col, p.row);
+      this.formationDangerGfx.circle(pos.x, pos.y, outerR)
+        .fill({ color: CONFIG.COLORS.THREAT_LINE, alpha: 0.12 })
+        .stroke({ width: 1.6, color: CONFIG.COLORS.DANGER_PREVIEW, alpha: CONFIG.ALPHA.DANGER_PREVIEW + 0.25 });
+    }
+  }
+
+  /** Highlight all enemy intercepts and their attack lines during hover/drag preview. */
+  showThreatSources(
+    intercepts: { col: number; row: number; attackerCol: number; attackerRow: number; attackerType?: PieceType; step?: number }[],
+    lookup?: (p: Point) => PieceType | undefined,
+    hits: (Point & { step: number })[] = [],
+  ): void {
+    this.threatSourceGfx.clear();
+    if (!intercepts.length) return;
+    const r = Math.max(16, (Layout.pieceRadius || 20) + 2);
+
+    for (const intercept of intercepts) {
+      const from = logicalToScreen(intercept.attackerCol, intercept.attackerRow);
+      const to = logicalToScreen(intercept.col, intercept.row);
+
+      // Highlight intercepting enemy source
+      this.threatSourceGfx.circle(from.x, from.y, r + 3)
+        .fill({ color: CONFIG.COLORS.THREAT_LINE, alpha: 0.16 })
+        .stroke({ width: 2.5, color: CONFIG.COLORS.THREAT_LINE, alpha: 0.95 });
+
+      // Highlight doomed target cell
+      this.threatSourceGfx.circle(to.x, to.y, r + 1)
+        .fill({ color: CONFIG.COLORS.THREAT_LINE, alpha: 0.2 })
+        .stroke({ width: 2.5, color: CONFIG.COLORS.THREAT_LINE, alpha: 0.95 });
+
+      // Draw dashed threat line from attacker to doomed point
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 4) {
+        const ux = dx / dist;
+        const uy = dy / dist;
+        const dash = 8;
+        const gap = 5;
+        for (let d = r * 0.6; d < dist - r * 0.6; d += dash + gap) {
+          const end = Math.min(d + dash, dist - r * 0.6);
+          this.threatSourceGfx
+            .moveTo(from.x + ux * d, from.y + uy * d)
+            .lineTo(from.x + ux * end, from.y + uy * end);
+        }
+        this.threatSourceGfx.stroke({ width: 2.4, color: CONFIG.COLORS.THREAT_LINE, alpha: 0.92 });
+      }
+
+      // Highlight blocking helper markers along Cannon / Horse / Elephant paths for clarity
+      if (lookup) {
+        const dc = intercept.col - intercept.attackerCol;
+        const dr = intercept.row - intercept.attackerRow;
+        if (intercept.attackerType === PieceType.CANNON) {
+          const steps = Math.max(Math.abs(dc), Math.abs(dr));
+          const step = intercept.step ?? 0;
+          for (let i = 1; i < steps; i++) {
+            const mp = {
+              col: intercept.attackerCol + Math.sign(dc) * i,
+              row: intercept.attackerRow + Math.sign(dr) * i,
+            };
+            const aliveAtStep = !hits.some(h => h.step < step && h.col === mp.col && h.row === mp.row) && !!lookup(mp);
+            if (aliveAtStep) {
+              const mpPos = logicalToScreen(mp.col, mp.row);
+              this.threatSourceGfx.circle(mpPos.x, mpPos.y, r - 1)
+                .stroke({ width: 2, color: 0xffb142, alpha: 0.9 });
+              break;
+            }
+          }
+        } else if (intercept.attackerType === PieceType.HORSE) {
+          const leg = {
+            col: intercept.attackerCol + (Math.abs(dc) === 2 ? Math.sign(dc) : 0),
+            row: intercept.attackerRow + (Math.abs(dr) === 2 ? Math.sign(dr) : 0),
+          };
+          const legPos = logicalToScreen(leg.col, leg.row);
+          this.threatSourceGfx.circle(legPos.x, legPos.y, 5)
+            .stroke({ width: 2, color: 0xffb142, alpha: 0.9 });
+        } else if (intercept.attackerType === PieceType.ELEPHANT) {
+          const eye = { col: intercept.attackerCol + dc / 2, row: intercept.attackerRow + dr / 2 };
+          const eyePos = logicalToScreen(eye.col, eye.row);
+          this.threatSourceGfx.circle(eyePos.x, eyePos.y, 5)
+            .stroke({ width: 2, color: 0xffb142, alpha: 0.9 });
+        }
+      }
+    }
+  }
+
+  /** Highlight a single enemy intercepting (col, row) and its attack line when hovered. */
+  showThreatSource(
+    intercept: { col: number; row: number; attackerCol: number; attackerRow: number; attackerType?: PieceType; step?: number },
+    lookup?: (p: Point) => PieceType | undefined,
+    hits: (Point & { step: number })[] = [],
+  ): void {
+    this.showThreatSources([intercept], lookup, hits);
   }
 
   // ── Valid placements (gold dots matching hover style) ─────────
@@ -602,7 +806,9 @@ export class IntersectionRenderer {
   clear(): void {
     this.forbiddenGfx.clear();
     this.validGfx.clear();
+    this.formationDangerGfx.clear();
     this.enemyThreatGfx.clear();
+    this.threatSourceGfx.clear();
     this.hoverGfx.clear();
     this.clearReticle();
     this.validGfx.alpha = 1;
@@ -631,12 +837,14 @@ export class IntersectionRenderer {
     if (this.flashTween) { this.flashTween.kill(); this.flashTween = null; }
     gsap.killTweensOf(this.snapScale);
     gsap.killTweensOf(this.snapFlash);
+    this.clearPreviewMarkers();
     this.idleGfx.destroy();
     this.forbiddenGfx.destroy();
     this.validGfx.destroy();
+    this.formationDangerGfx.destroy();
     this.enemyThreatGfx.destroy();
+    this.threatSourceGfx.destroy();
     this.skillGfx.destroy();
-    this.clearPreviewMarkers();
     this.previewMarkerGfx.destroy();
     this.hoverGfx.destroy();
     this.reticleGfx.destroy();

@@ -6,9 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:pages": "tsc && vite build --mode pages",
     "test": "vitest run",
     "test:watch": "vitest",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "dev:maker": "vite --config vite.maker.config.ts",
+    "build:maker": "tsc --noEmit && vite build --config vite.maker.config.ts"
   },
   "dependencies": {
     "gsap": "^3.12.0",

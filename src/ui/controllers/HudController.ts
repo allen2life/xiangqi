@@ -5,7 +5,7 @@
 
 import { engineBridge } from '../../wasm/EngineBridge';
 import { getFormationTip } from '../../config/levelMeta';
-import { t } from '../../i18n';
+import { getLang, t } from '../../i18n';
 import { ITEM_DEFS } from '../../config';
 import { createKeyedInFlightGuard } from '../../core/itemTransaction';
 import { showToast } from '../utils/domHelpers';
@@ -15,6 +15,12 @@ import { readLocalInventory, projectInventoryWithSessionSouls } from '../utils/i
 import { getBattleSpeed, setBattleSpeed, onBattleSpeedChange } from '../../utils/battleSpeed';
 import type { DomUIContext } from '../DomUIContext';
 import type { HUDData, PieceInfo } from '../UIBridge';
+
+function pieceName(p: PieceInfo): string {
+  if (getLang() !== 'en') return PIECE_LABELS[p.pieceType] ?? p.skillName;
+  if (p.pieceType === 'pawn') return 'Soldier';
+  return ITEM_DEFS[p.pieceType]?.nameEn ?? p.pieceType.charAt(0).toUpperCase() + p.pieceType.slice(1);
+}
 
 export class HudController {
   private readonly runQuickBarItem = createKeyedInFlightGuard();
@@ -95,13 +101,16 @@ export class HudController {
     const el = document.getElementById('ui-hud');
     if (!el) return;
     const spans = el.querySelectorAll('.hud-value');
-    if (spans[0]) spans[0].textContent = String(data.level);
+    const modeLabel = el.querySelector('.level-stat .hud-label');
+    if (modeLabel) modeLabel.textContent = data.modeLabel ?? t('hud.level');
+    if (spans[0]) spans[0].textContent = data.dailyLabel ?? String(data.level);
     if (spans[1]) spans[1].textContent = String(data.score);
     if (spans[2]) spans[2].textContent = String(data.enemyCount);
     // 粮草 stat：只显示可用粮草（上限移入 tooltip）
     const provEl = spans[3] as HTMLElement | undefined;
     const label = el.querySelector('.provisions-stat .hud-label');
-    if (label) label.textContent = t(engineBridge.turnLimit ? 'formation.round' : 'hud.provisionsLabel');
+    if (label) label.textContent = engineBridge.turnLimit
+      ? t('formation.round') : t('hud.provisionsLabel');
     if (provEl && engineBridge.turnLimit) {
       const turn = Math.min(engineBridge.getTurn() + 1, engineBridge.turnLimit);
       provEl.textContent = `${turn}/${engineBridge.turnLimit}`;
@@ -141,7 +150,7 @@ export class HudController {
     const canSkip = placed.length === 0 && hand.length > 0 && !!this.ctx.host.onSkipTurn;
 
     // ── Header（debug 骰子）：仅在 debugMode 切换时重建 ──
-    this.ensureHandHeader(el);
+    this.ensureHandHeader(el, placed.some(piece => piece.pieceType === 'cannon'), hand[selectedIndex]?.pieceType === 'cannon');
 
     // ── 计算稳定排序（turnPieceOrder）：ID 集合变化时才更新 ──
     const allIds = [...hand.map(p => p.id), ...placed.map(p => p.id)];
@@ -196,7 +205,7 @@ export class HudController {
   }
 
   /** 确保 hand-header 存在，debugMode 变化时才重建骰子按钮 */
-  private ensureHandHeader(el: HTMLElement): void {
+  private ensureHandHeader(el: HTMLElement, placedCannon: boolean, selectedCannon: boolean): void {
     let header = el.querySelector('.hand-header') as HTMLElement | null;
     if (!header) {
       header = document.createElement('div');
@@ -219,8 +228,9 @@ export class HudController {
         hint.className = 'formation-hint';
         header.appendChild(hint);
       }
-      hint.textContent = '★ ' + t('formation.par', { n: engineBridge.formationPar }) + ' · ' +
-        getFormationTip(engineBridge.getLevel());
+      hint.textContent = engineBridge.getLevel() === 1
+        ? t(placedCannon ? 'ftue.step3' : selectedCannon ? 'ftue.step2' : 'ftue.step1')
+        : getFormationTip(engineBridge.getLevel());
     } else hint?.remove();
   }
 
@@ -298,7 +308,7 @@ export class HudController {
     hand: PieceInfo[],
     selectedIndex: number,
   ): void {
-    const label = PIECE_LABELS[p.pieceType] ?? p.skillName;
+    const label = pieceName(p);
     const iconHtml = `<span class="piece-text">${pieceIconTag(p.pieceType, PIECE_LABELS[p.pieceType] ?? '?')}</span>`;
     if (p.isPlaced) {
       if (!btn.classList.contains('placed')) {
@@ -385,7 +395,7 @@ export class HudController {
   }
 
   private showHandPieceTip(p: PieceInfo): void {
-    const label = PIECE_LABELS[p.pieceType] ?? p.pieceType;
+    const label = pieceName(p);
     const cost = p.provisionCost ?? 0;
     if (engineBridge.formationPar) {
       this.showQuickBarTip(label + ' · ' + t('formation.' + p.pieceType), 3);
@@ -467,9 +477,9 @@ export class HudController {
   }
 
   refreshQuickBar(): void {
-    this.syncLocalInventory();
     const bar = document.getElementById('ui-quick-bar');
     if (!bar) return;
+    this.syncLocalInventory();
     if (engineBridge.formationPar) {
       bar.classList.add('hidden');
       return;

@@ -71,7 +71,7 @@ export class Layout {
 
     const colsMinus1 = Math.max(cols - 1, 1); // guard against 1-col board
     const cellSizeFromW = Math.floor(availW / colsMinus1);
-    const cellSizeFromH = Math.floor(Math.max(availH, 0) / colsMinus1);
+    const cellSizeFromH = Math.floor(Math.max(availH, 0) / Math.max(rows - 1, 1));
     const cellSize = Math.min(cellSizeFromW, cellSizeFromH, 60); // cap at 60
     const cellSizeClamped = Math.max(cellSize, 24); // floor at 24px
 

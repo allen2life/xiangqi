@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ReplayPlaybackRunner, ReplayPlaybackHost } from './ReplayPlaybackRunner';
 import type { XqbrRecord } from './ReplayController';
+import { RECORD_RULESET_HASH_HEX } from '../../core/runBinding';
 
 describe('ReplayPlaybackRunner', () => {
   let mockHost: ReplayPlaybackHost;
@@ -24,9 +25,11 @@ describe('ReplayPlaybackRunner', () => {
 
   it('steps through replay actions accurately', () => {
     const mockRecord: XqbrRecord = {
+      version: 5,
       mode: 0,
       levelId: 1,
       rngSeed: 12345,
+      rulesetHash: RECORD_RULESET_HASH_HEX,
       configJson: '',
       actions: [
         { type: 1, code: 2, count: 1, arg0: 4, arg1: 8, arg2: 0 },
@@ -64,9 +67,11 @@ describe('ReplayPlaybackRunner', () => {
 
   it('handles speed changes and pause/play state', () => {
     const mockRecord: XqbrRecord = {
+      version: 5,
       mode: 0,
       levelId: 2,
       rngSeed: 999,
+      rulesetHash: RECORD_RULESET_HASH_HEX,
       configJson: '',
       actions: [],
     };

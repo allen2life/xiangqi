@@ -154,6 +154,7 @@ vi.mock('../../core/SaveManager', () => ({
   SaveManager: {
     getNickname: vi.fn().mockReturnValue('风清扬'),
     getMaxLevel: vi.fn().mockReturnValue(5),
+    getEndlessLevel: vi.fn().mockReturnValue(2),
     getAllLevelStars: vi.fn().mockReturnValue({ 1: 3, 2: 3, 3: 2, 4: 3, 5: 1 }),
     loadGameState: vi.fn().mockReturnValue(null),
   },
@@ -170,6 +171,7 @@ vi.mock('../../i18n', () => ({
 }));
 
 vi.mock('../sealDefs', () => ({
+  sealArtwork: (id: string) => `<img src="icons/seal/seal_${id}.png">`,
   SEAL_TIERS: [
     { tier: 0, id: 'chushi', threshold: 1 },
     { tier: 1, id: 'pozhen', threshold: 3 },
@@ -215,7 +217,7 @@ describe('StartMenuController Chinese Classical Lobby', () => {
     };
   });
 
-  it('renders classical lobby structure with profile, currencies, hero cta, and 2x2 dock', () => {
+  it('shows campaign progress without currency, network or task controls', () => {
     const ctrl = new StartMenuController(ctx);
     const onStart = vi.fn();
     ctrl.showStartMenu(onStart);
@@ -226,11 +228,8 @@ describe('StartMenuController Chinese Classical Lobby', () => {
     const nicknameEl = container.querySelector('.lobby-nickname');
     expect(nicknameEl?.textContent).toBe('风清扬');
 
-    // Currencies
-    const goldEl = container.querySelector('#currency-gold');
-    expect(goldEl).not.toBeNull();
-    const soulEl = container.querySelector('#currency-soul');
-    expect(soulEl).not.toBeNull();
+    expect(container.querySelector('#currency-gold')).toBeNull();
+    expect(container.querySelector('#currency-soul')).toBeNull();
     const starEl = container.querySelector('.currency-pill.stars');
     expect(starEl).not.toBeNull();
 
@@ -244,11 +243,11 @@ describe('StartMenuController Chinese Classical Lobby', () => {
     expect(container.querySelector('#btn-endless-ladder')).not.toBeNull();
     expect(container.querySelector('#btn-level-select')).not.toBeNull();
 
-    // 2x2 Utility Dock
-    expect(container.querySelector('#btn-leaderboard')).not.toBeNull();
+    // Local achievements only
+    expect(container.querySelector('#btn-leaderboard')).toBeNull();
     expect(container.querySelector('#btn-seal-book')).not.toBeNull();
-    expect(container.querySelector('#btn-daily-tasks')).not.toBeNull();
-    expect(container.querySelector('#btn-cloud-sync')).not.toBeNull();
+    expect(container.querySelector('#btn-daily-tasks')).toBeNull();
+    expect(container.querySelector('#btn-cloud-sync')).toBeNull();
 
     // Footer Rules and Version
     expect(container.querySelector('#btn-rules')).not.toBeNull();
@@ -288,21 +287,22 @@ describe('StartMenuController Chinese Classical Lobby', () => {
     expect(onStart).toHaveBeenCalledWith(false, 8, true);
   });
 
-  it('clicking dock buttons routes to host callbacks', () => {
+  it('opens the seal book and the independent endless checkpoint', () => {
     const ctrl = new StartMenuController(ctx);
-    ctrl.showStartMenu(vi.fn());
-
-    (container.querySelector('#btn-leaderboard') as FakeElement).click();
-    expect(ctx.host.onLeaderboard).toHaveBeenCalled();
-
-    (container.querySelector('#btn-seal-book') as FakeElement).click();
+    const play = vi.fn();
+    ctrl.showStartMenu(play);
+    container.querySelector('#btn-seal-book')!.click();
     expect(ctx.host.onSealBookOpen).toHaveBeenCalled();
+    container.querySelector('#btn-endless-ladder')!.click();
+    expect(play).toHaveBeenCalledWith(false, 2, false);
+  });
 
-    (container.querySelector('#btn-cloud-sync') as FakeElement).click();
-    expect(ctx.host.onCloudSync).toHaveBeenCalled();
-
-    (container.querySelector('#currency-gold') as FakeElement).click();
-    expect(ctx.host.onBackpackOpen).toHaveBeenCalled();
+  it('locks endless before completing the fifth campaign puzzle', () => {
+    vi.mocked(SaveManager.getMaxLevel).mockReturnValueOnce(4);
+    const play = vi.fn();
+    new StartMenuController(ctx).showStartMenu(play);
+    container.querySelector('#btn-endless-ladder')!.click();
+    expect(play).not.toHaveBeenCalled();
   });
 
   it('clicking rules button opens help modal', () => {

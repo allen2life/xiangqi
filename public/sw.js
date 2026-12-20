@@ -1,7 +1,13 @@
 const CACHE_NAME = 'xiangqi-blast-v1';
+const PRECACHE = [];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting());
+  // Complete a version before it takes control. Active games keep their version.
+  if (PRECACHE.length) {
+    // Pages redirects index.html to ./. Navigations cannot reuse a redirected response.
+    const urls = PRECACHE.map(file => file === 'index.html' ? './' : file);
+    event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(urls)));
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -31,7 +37,7 @@ function isNetworkFirstRequest(request, url) {
 
 function isCacheFirstAsset(url) {
   const p = url.pathname;
-  return p.includes('/assets/') || p.includes('/audio/') || p.includes('/logos/');
+  return p.includes('/assets/') || p.includes('/audio/') || p.includes('/icons/') || p.includes('/logos/');
 }
 
 async function networkFirst(request, isNavigate) {
@@ -76,6 +82,17 @@ self.addEventListener('fetch', (event) => {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
   if (url.origin !== self.location.origin) return;
   if (url.pathname.includes('/api/')) return;
+  if (PRECACHE.length) {
+    if (request.mode === 'navigate') {
+      event.respondWith(caches.open(CACHE_NAME).then(async cache =>
+        (await cache.match('./')) || fetch(request)));
+      return;
+    }
+    if (isNetworkFirstRequest(request, url) || isCacheFirstAsset(url)) {
+      event.respondWith(cacheFirst(request));
+      return;
+    }
+  }
 
   if (isNetworkFirstRequest(request, url)) {
     event.respondWith(networkFirst(request, request.mode === 'navigate'));

@@ -41,8 +41,7 @@ export class SettingsController {
     const resIdx = RES_OPTIONS.indexOf(curRes);
     const curSpeed = getBattleSpeed();
     const curStyle = getPieceIconMode();
-    // 回放模式下隐藏"重新开始"和"排行榜"按钮
-    const isReplay = !!document.getElementById('replay-controls');
+    const inGame = !!document.getElementById('gear-btn') && !document.getElementById('replay-controls');
 
     const tabBtn = (label: string, idx: number, active: boolean) =>
       `<button class="vol-tab${active ? ' active' : ''}" data-idx="${idx}">${label}</button>`;
@@ -114,11 +113,11 @@ export class SettingsController {
           </div>
         </div>
 
-        <div class="settings-section">
-          ${isReplay ? '' : `<button class="settings-btn" id="settings-restart">🔄 ${t('settings.restart')}</button>`}
-          ${isReplay ? '' : `<button class="settings-btn rank" id="settings-rank">🏆 ${t('settings.btnRank')}</button>`}
-          <button class="settings-btn home" id="settings-home">🏠 ${t('settings.home')}</button>
-        </div>
+        <p class="v1-device-note">${t('v1.deviceNote')}</p>
+        ${inGame ? `<div class="settings-section">
+          <button class="settings-btn" id="settings-restart">↺ ${t('settings.restart')}</button>
+          <button class="settings-btn home" id="settings-home">⌂ ${t('settings.home')}</button>
+        </div>` : ''}
       </div>
     `;
   }
@@ -165,12 +164,7 @@ export class SettingsController {
       });
     });
 
-    overlay.querySelector('#settings-rank')?.addEventListener('click', () => {
-      closeModal();
-      this.ctx.host.onLeaderboardCurrentLevel?.();
-    });
-
-    overlay.querySelector('#settings-home')!.addEventListener('click', () => {
+    overlay.querySelector('#settings-home')?.addEventListener('click', () => {
       showConfirmDialog(t('settings.confirmHome'), () => {
         closeModal();
         this.ctx.host.onMenu?.();

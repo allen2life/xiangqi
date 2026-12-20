@@ -239,6 +239,7 @@ export class PublishController {
     try {
       const gameState: RecordPublicationState = (SaveManager.loadGameState() ?? SaveManager.loadTurnSnapshot() ?? {}) as RecordPublicationState;
       if (
+        engineBridge.isLegacyRecord() ||
         gameState.recordPublishError === 'err.ruleset_outdated' ||
         (gameState.recordBinding && gameState.recordBinding.rulesetId !== RECORD_RULESET_ID)
       ) {

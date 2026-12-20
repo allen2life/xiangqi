@@ -9,6 +9,8 @@ export interface PieceInfo {
 
 export interface HUDData {
   level: number;
+  modeLabel?: string;
+  dailyLabel?: string;
   score: number;
   enemyCount: number;
   stormProgress: number; // 0..1
@@ -35,6 +37,12 @@ export interface RankPersonalInfo {
 
 export interface SettlementData {
   level: number;
+  usedPieces?: number;
+  personalBest?: boolean;
+  challengeStatus?: string;
+  unlockEndless?: boolean;
+  campaignFinished?: boolean;
+  endless?: boolean;
   piecesScore: number;
   cityScore: number;
   statueScore: number;
@@ -66,7 +74,7 @@ export interface SettlementData {
 }
 
 export interface UIBridge {
-  init(): void;
+  init(withInventory?: boolean): void;
   destroy(): void;
 
   updateHUD(data: HUDData): void;

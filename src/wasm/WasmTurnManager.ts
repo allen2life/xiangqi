@@ -73,6 +73,8 @@ export class WasmTurnManager {
   boardPieces: PieceObj[] = [];
   selectedHandIndex = -1;
   turnCount = 0;
+  usedPieces: number | undefined = 0;
+  settledSouls = 0;
   gameResult: GameResult = GameResult.NONE;
   score = 0;
   piecesScore = 0;
@@ -183,9 +185,15 @@ export class WasmTurnManager {
       throw new AppError('err.save_invalid');
     }
     tm.syncState();
+    tm.usedPieces = data.usedPieces ?? (data.turnCount === 0 ? 0 : undefined);
+    tm.settledSouls = data.settledSouls ?? 0;
     const resumedState = createResumedPublicationState(data, currentHash, data.level);
     tm.recordBinding = resumedState.recordBinding;
     tm.recordPublishError = resumedState.recordPublishError;
+    if (engineBridge.isLegacyRecord()) {
+      tm.recordBinding = undefined;
+      tm.recordPublishError = 'err.ruleset_outdated';
+    }
     const binding = tm.recordBinding;
     if (binding && !tm.pendingItemUsage.restorePending(
       data.pendingItemUsage,
@@ -403,6 +411,24 @@ export class WasmTurnManager {
     return engineBridge.getValidPlacements();
   }
 
+  inspectFormation(pieceType?: PieceType, col = -1, row = -1) {
+    const wt = pieceType ? (TS_PIECE_TO_WASM[pieceType] ?? WasmPiece.NONE) : WasmPiece.NONE;
+    const raw = engineBridge.formationInspect(wt, col, row);
+    return {
+      danger: raw.danger,
+      exhausted: raw.exhausted,
+      hits: raw.hits,
+      intercepts: raw.intercepts.map(i => ({
+        col: i.col,
+        row: i.row,
+        attackerCol: i.attackerCol,
+        attackerRow: i.attackerRow,
+        attackerType: wasmToTsPiece(i.attackerType),
+        step: i.step,
+      })),
+    };
+  }
+
   placeOnBoard(col: number, row: number): number {
     if (this.phase !== GamePhase.PLACE_PIECE || this.selectedHandIndex < 0) return -1;
     const piece = this.hand[this.selectedHandIndex];
@@ -479,7 +505,9 @@ export class WasmTurnManager {
       this.phase = GamePhase.CONFIRMING;
     }
     this.phase = GamePhase.RESOLVING;
-    engineBridge.confirmTurn();
+    if (engineBridge.confirmTurn() === 0 && this.usedPieces !== undefined) {
+      this.usedPieces += this.placed.length;
+    }
     // Sync score immediately so HUD updates during step animations reflect this turn's kills
     this.score = engineBridge.getScore();
 
@@ -489,17 +517,21 @@ export class WasmTurnManager {
 
     for (let si = 0; si < stepCount; si++) {
       const sd = engineBridge.getResolveStep(si);
+      const isEnemyIntercept = sd.pieceType <= -100;
       const targets: KillTarget[] = [];
 
       for (let ti = 0; ti < sd.targetCount; ti++) {
         const td = engineBridge.getResolveTarget(si, ti);
         const t: KillTarget = { col: td.col, row: td.row };
         if (td.enemyIndex === -1) {
-          // Ally loss — friendly piece hit by own attack
-          const ally = this.boardPieces.find(p =>
-            p.position?.col === td.col && p.position?.row === td.row)
+          // Ally loss — friendly fire or enemy intercept on a player piece
+          const ally = (isEnemyIntercept
+            ? this.placed.find(p => p.alive && p.position?.col === td.col && p.position?.row === td.row)
+            : undefined)
+            || this.boardPieces.find(p =>
+              p.alive && p.position?.col === td.col && p.position?.row === td.row)
             || this.placed.find(p =>
-            p.position?.col === td.col && p.position?.row === td.row);
+              p.alive && p.position?.col === td.col && p.position?.row === td.row);
           if (ally) {
             t.aid = ally.id;
             ally.alive = false;
@@ -515,14 +547,24 @@ export class WasmTurnManager {
         targets.push(t);
       }
 
-      steps.push({
-        playerPieceIndex: sd.pieceType === -1 ? -1
-          : sd.pieceType === -2 ? -2
-          : this.placed.findIndex(p =>
-              p.position?.col === sd.col && p.position?.row === sd.row),
-        origin: { col: sd.col, row: sd.row },
-        targets,
-      });
+      if (isEnemyIntercept) {
+        const attackerType = wasmToTsPiece((-sd.pieceType - 100) as WasmPiece);
+        steps.push({
+          playerPieceIndex: -3,
+          enemyInterceptType: attackerType,
+          origin: { col: sd.col, row: sd.row },
+          targets,
+        });
+      } else {
+        steps.push({
+          playerPieceIndex: sd.pieceType === -1 ? -1
+            : sd.pieceType === -2 ? -2
+            : this.placed.findIndex(p =>
+                p.position?.col === sd.col && p.position?.row === sd.row),
+          origin: { col: sd.col, row: sd.row },
+          targets,
+        });
+      }
     }
 
     // Merge shield contacts only after reading all engine indices. Never add them to kills.
@@ -657,6 +699,7 @@ export class WasmTurnManager {
         for (const p of this.placed) { p.position = null; p.active = true; }
         this.placed = [];
         this.selectedHandIndex = -1;
+        this.phase = GamePhase.SELECT_HAND;
       }
       this.syncState();
       this.pendingItemUsage.recordSuccessfulUse(itemId);
@@ -717,6 +760,7 @@ export class WasmTurnManager {
     for (const p of this.placed) { p.position = null; p.active = true; }
     this.placed = [];
     this.selectedHandIndex = -1;
+    this.phase = GamePhase.SELECT_HAND;
     this.syncState();
   }
 
@@ -741,6 +785,8 @@ export class WasmTurnManager {
     return {
       _wasmState: wasmState,
       level: this.level,
+      usedPieces: this.usedPieces,
+      settledSouls: this.settledSouls,
       phase: this.phase,
       turnCount: this.turnCount,
       score: this.score,

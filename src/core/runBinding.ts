@@ -1,6 +1,7 @@
 import { AppError } from '../i18n/AppError';
 
-export const RECORD_RULESET_ID = 'xiangqiblast-v11-formation' as const;
+export const RECORD_RULESET_ID = 'xiangqiblast-v14-piercing-cannon' as const;
+export const RECORD_RULESET_HASH_HEX = 'd93f4b95c06b669ca38e9d5fc46ac9005d1be81354d24e83b60cb1e7b6230aa3' as const;
 export const RECORD_PROTOCOL_VERSION = 4 as const;
 
 export interface RunStartData {

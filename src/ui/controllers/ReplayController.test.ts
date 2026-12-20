@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { parseXqbrRecord } from './ReplayController';
+import { checkReplayCompatibility, parseXqbrRecord, resolveChallengeLaunch } from './ReplayController';
+import { RECORD_RULESET_HASH_HEX } from '../../core/runBinding';
 
 /** Construct a valid XQBR binary record for testing, returns base64. */
 function buildXqbrRecord(opts: {
+  version?: number;
   mode?: number;
   levelId?: number;
   rngSeed?: number;
+  rulesetHashHex?: string;
   configJson?: string;
   actions?: { type: number; code: number; count: number; arg0: number; arg1: number; arg2: number }[];
 }): string {
@@ -30,7 +33,7 @@ function buildXqbrRecord(opts: {
   const view = new DataView(buf.buffer);
 
   buf[0] = 0x58; buf[1] = 0x51; buf[2] = 0x42; buf[3] = 0x52; // "XQBR"
-  view.setUint16(4, 1, true);       // version
+  view.setUint16(4, opts.version ?? 5, true);       // version
   view.setUint16(6, HEADER_SIZE, true);
   buf[8] = opts.mode ?? 1;          // mode (CAMPAIGN)
   buf[9] = 1;                       // result (victory)
@@ -39,6 +42,10 @@ function buildXqbrRecord(opts: {
   view.setUint32(20, configBytes.length, true);
   view.setUint32(24, actions.length, true);
   view.setUint32(28, 1000, true);   // final score
+  const hashHex = opts.rulesetHashHex ?? RECORD_RULESET_HASH_HEX;
+  for (let i = 0; i < 32 && i * 2 + 1 < hashHex.length; i++) {
+    buf[32 + i] = parseInt(hashHex.slice(i * 2, i * 2 + 2), 16);
+  }
 
   buf.set(configBytes, HEADER_SIZE);
   buf.set(actionBytes, HEADER_SIZE + configBytes.length);
@@ -106,9 +113,68 @@ describe('parseXqbrRecord', () => {
     expect(parseXqbrRecord('!!!not-base64!!!')).toBeNull();
   });
 
-  it('handles empty action list', () => {
+  it('handles empty action list and extracts version + rulesetHash', () => {
     const b64 = buildXqbrRecord({ actions: [] });
     const rec = parseXqbrRecord(b64)!;
     expect(rec.actions).toEqual([]);
+    expect(rec.version).toBe(5);
+    expect(rec.rulesetHash).toBe(RECORD_RULESET_HASH_HEX);
+  });
+
+  it('validates replay compatibility against current ruleset hash and rejects legacy hashes', () => {
+    const current = parseXqbrRecord(buildXqbrRecord({ rulesetHashHex: RECORD_RULESET_HASH_HEX }));
+    expect(checkReplayCompatibility(current)).toEqual({ playable: true });
+
+    const v13Hash = '42766d7b4d263e28fd3954f5c0f134904c40cb247daba5c0da008dbfd01a750e';
+    expect(checkReplayCompatibility(parseXqbrRecord(buildXqbrRecord({ rulesetHashHex: v13Hash }))))
+      .toEqual({ playable: false, reason: 'legacy_ruleset' });
+
+    const v12Hash = 'd2cfead58c18e85f3e7996a4dd46cc2e6d7ee35bf179224b81469c1cf169adce';
+    expect(checkReplayCompatibility(parseXqbrRecord(buildXqbrRecord({ rulesetHashHex: v12Hash }))))
+      .toEqual({ playable: false, reason: 'legacy_ruleset' });
+
+    const v11Hash = '3564ad1ccdccd953deebccb8a43f54d3aa66b92967aaa5039d6ff82205cb7950';
+    const v10Hash = 'de2ae07905cd2ddf0496c237bd87d9f01788fc5463abeaaaa7d75cae62b08289';
+    expect(checkReplayCompatibility(parseXqbrRecord(buildXqbrRecord({ rulesetHashHex: v11Hash }))))
+      .toEqual({ playable: false, reason: 'legacy_ruleset' });
+    expect(checkReplayCompatibility(parseXqbrRecord(buildXqbrRecord({ rulesetHashHex: v10Hash }))))
+      .toEqual({ playable: false, reason: 'legacy_ruleset' });
+    expect(checkReplayCompatibility(parseXqbrRecord(buildXqbrRecord({ rulesetHashHex: '00'.repeat(32) }))))
+      .toEqual({ playable: false, reason: 'legacy_ruleset' });
+    expect(checkReplayCompatibility(null)).toEqual({ playable: false, reason: 'invalid' });
+  });
+
+  it('preserves campaign mode when challenging a legacy campaign replay without passing old config', () => {
+    const legacyCampaign = parseXqbrRecord(buildXqbrRecord({
+      mode: 1,
+      levelId: 4,
+      configJson: '{"par":1}',
+      rulesetHashHex: '3564ad1ccdccd953deebccb8a43f54d3aa66b92967aaa5039d6ff82205cb7950',
+    }));
+    expect(resolveChallengeLaunch(legacyCampaign)).toEqual({
+      challengeRecord: null,
+      isCampaign: true,
+    });
+
+    const currentCampaign = parseXqbrRecord(buildXqbrRecord({
+      mode: 1,
+      levelId: 4,
+      configJson: '{"par":1}',
+      rulesetHashHex: RECORD_RULESET_HASH_HEX,
+    }));
+    expect(resolveChallengeLaunch(currentCampaign)).toEqual({
+      challengeRecord: currentCampaign,
+      isCampaign: true,
+    });
+
+    const legacyEndless = parseXqbrRecord(buildXqbrRecord({
+      mode: 0,
+      levelId: 8,
+      rulesetHashHex: '3564ad1ccdccd953deebccb8a43f54d3aa66b92967aaa5039d6ff82205cb7950',
+    }));
+    expect(resolveChallengeLaunch(legacyEndless)).toEqual({
+      challengeRecord: legacyEndless,
+      isCampaign: false,
+    });
   });
 });

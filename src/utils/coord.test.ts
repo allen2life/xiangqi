@@ -1,5 +1,16 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { setBoardParams, screenToLogicalMagnetic, logicalToScreen } from './coord';
+import { lastOnRay, setBoardParams, screenToLogicalMagnetic, logicalToScreen } from './coord';
+
+it('keeps one cannon endpoint per ray independently of target order', () => {
+  const origin = { col: 3, row: 4 };
+  const right = { col: 7, row: 4 }, left = { col: 0, row: 4 }, down = { col: 3, row: 8 };
+  const hit = { col: 5, row: 4 };
+  const points = [right, left, down, hit, { col: 8, row: 5 }];
+  expect(lastOnRay(origin, hit, points)).toBe(right);
+  expect(lastOnRay(origin, left, points)).toBe(left);
+  expect(lastOnRay(origin, down, points)).toBe(down);
+  expect(lastOnRay(origin, { col: 3, row: 1 }, points)).toBeUndefined();
+});
 
 describe('screenToLogicalMagnetic', () => {
   beforeEach(() => {

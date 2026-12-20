@@ -135,6 +135,10 @@ export interface PendingItemUsageSaveData {
 }
 
 export interface GameSaveData {
+  /** Old saves lack a count. Never infer it from the number of surviving pieces. */
+  usedPieces?: number;
+  settledSouls?: number;
+  runKey?: string;
   /** WASM binary state blob — the primary save/restore mechanism via C++ init_from_state */
   _wasmState?: number[];
   level: number;
@@ -166,6 +170,22 @@ export interface LevelRecord {
   timestamp: number;
 }
 
+export interface RunResult {
+  stars: number;
+  turns: number;
+  pieces?: number;
+  score: number;
+}
+
+/** Positive means a better run. Compare whole runs, never individual maxima. */
+export function compareRuns(a: RunResult, b: RunResult): number {
+  return a.stars - b.stars || b.turns - a.turns
+    || (a.pieces !== undefined && b.pieces !== undefined ? b.pieces - a.pieces : 0)
+    || a.score - b.score;
+}
+
+export type SaveSlot = 'campaign' | 'endless' | 'daily' | 'challenge' | 'practice';
+
 // ── Internal Types ──
 
 interface HashData {
@@ -175,6 +195,7 @@ interface HashData {
 }
 
 interface RecordData {
+  best?: Record<number, RunResult>;
   maxLevel: number;
   totalScore: number;
   records: LevelRecord[];
@@ -221,6 +242,56 @@ function decode<T>(stored: string): T {
 // ═══════════════════════════════════════════════════════════════════
 
 export class SaveManager {
+  // A board has one owner. The original keys belong to campaign only.
+  private static slot: SaveSlot = 'campaign';
+
+  static selectSlot(slot: SaveSlot): void { this.slot = slot; }
+
+  private static key(base: string): string {
+    return this.slot === 'campaign' ? base : `${base}:${this.slot}`;
+  }
+
+  static getEndlessLevel(): number {
+    try {
+      const saved = localStorage.getItem(CHECKPOINT_KEY + ':endless');
+      if (saved) {
+        const game = decode<GameSaveData>(saved);
+        if (game.gameResult === 'none') return game.level;
+      }
+      const progress = localStorage.getItem(RECORD_KEY + ':endless');
+      if (progress) return decode<RecordData>(progress).maxLevel + 1;
+    } catch { /* archive invalid saves on restore */ }
+    return 1;
+  }
+
+  static getBest(level: number): RunResult | undefined {
+    return this.readRecord()?.best?.[level];
+  }
+
+  static completeLevel(level: number, result: RunResult): boolean {
+    if (this.slot !== 'campaign' && this.slot !== 'endless') return false;
+    const existing = this.readRecord();
+    if (!existing) {
+      // A record encrypted under another identity must never be replaced by a blank one.
+      try { if (localStorage.getItem(this.key(RECORD_KEY)) !== null) return false; }
+      catch { return false; }
+    }
+    const data = existing ?? this.emptyRecord();
+    const best = (data.best ??= {});
+    const previous = best[level];
+    const improved = !previous || (this.slot === 'endless'
+      ? result.score > previous.score : compareRuns(result, previous) > 0);
+    if (improved) best[level] = result;
+    const levelStars = (data.levelStars ??= {});
+    levelStars[level] = Math.max(levelStars[level] ?? 0, result.stars);
+    const timestamp = Date.now();
+    data.records.push({ level, score: result.score, timestamp });
+    data.totalScore += result.score;
+    data.maxLevel = Math.max(data.maxLevel, level);
+    data.save = { level: data.maxLevel + 1, score: result.score, timestamp };
+    return this.writeRecord(data) && improved;
+  }
+
   // ── Hash (plaintext key) ──
 
   static hasHash(): boolean {
@@ -410,21 +481,21 @@ export class SaveManager {
 
   static saveGameState(data: GameSaveData): boolean {
     try {
-      localStorage.setItem(CHECKPOINT_KEY, encode(data));
+      localStorage.setItem(this.key(CHECKPOINT_KEY), encode(data));
       return true;
     } catch { return false; }
   }
 
   static loadGameState(): GameSaveData | null {
     try {
-      const raw = localStorage.getItem(CHECKPOINT_KEY);
+      const raw = localStorage.getItem(this.key(CHECKPOINT_KEY));
       if (raw) return decode<GameSaveData>(raw);
       // Migration from old key
-      const old = localStorage.getItem(OLD_GAME_STATE_KEY);
+      const old = localStorage.getItem(this.key(OLD_GAME_STATE_KEY));
       if (old) {
         const data = JSON.parse(old) as GameSaveData;
-        this.saveGameState(data);
-        try { localStorage.removeItem(OLD_GAME_STATE_KEY); } catch { /* ignore */ }
+        if (!this.saveGameState(data)) return data;
+        try { localStorage.removeItem(this.key(OLD_GAME_STATE_KEY)); } catch { /* ignore */ }
         return data;
       }
       return null;
@@ -433,8 +504,17 @@ export class SaveManager {
 
   static hasGameState(): boolean {
     try {
-      return localStorage.getItem(CHECKPOINT_KEY) !== null
-        || localStorage.getItem(OLD_GAME_STATE_KEY) !== null;
+      return localStorage.getItem(this.key(CHECKPOINT_KEY)) !== null
+        || localStorage.getItem(this.key(OLD_GAME_STATE_KEY)) !== null;
+    } catch { return false; }
+  }
+
+  static hasRawSaveState(): boolean {
+    try {
+      return localStorage.getItem(this.key(CHECKPOINT_KEY)) !== null
+        || localStorage.getItem(this.key(OLD_GAME_STATE_KEY)) !== null
+        || localStorage.getItem(this.TURN_SNAPSHOT_KEY) !== null
+        || localStorage.getItem(this.PREVIOUS_TURN_SNAPSHOT_KEY) !== null;
     } catch { return false; }
   }
 
@@ -442,35 +522,38 @@ export class SaveManager {
 
   static archiveIncompatibleGameState(): boolean {
     try {
-      const checkpoint = localStorage.getItem(CHECKPOINT_KEY) ?? localStorage.getItem(OLD_GAME_STATE_KEY);
+      const checkpoint = localStorage.getItem(this.key(CHECKPOINT_KEY)) ?? localStorage.getItem(this.key(OLD_GAME_STATE_KEY));
       const turnSnapshot = localStorage.getItem(this.TURN_SNAPSHOT_KEY);
       const previousTurnSnapshot = localStorage.getItem(this.PREVIOUS_TURN_SNAPSHOT_KEY);
-      if (checkpoint !== null || turnSnapshot !== null || previousTurnSnapshot !== null) {
-        localStorage.setItem(this.ARCHIVED_CHECKPOINT_KEY, JSON.stringify({
-          archivedAt: Date.now(),
-          checkpoint,
-          turnSnapshot,
-          previousTurnSnapshot,
-        }));
+      if (checkpoint === null && turnSnapshot === null && previousTurnSnapshot === null) {
+        return false;
       }
+      const base = this.key(this.ARCHIVED_CHECKPOINT_KEY);
+      let key = base;
+      for (let i = 1; localStorage.getItem(key) !== null; i++) key = `${base}:${i}`;
+      localStorage.setItem(key, JSON.stringify({
+        archivedAt: Date.now(),
+        checkpoint,
+        turnSnapshot,
+        previousTurnSnapshot,
+      }));
       this.clearGameState();
-      return checkpoint !== null || turnSnapshot !== null || previousTurnSnapshot !== null;
+      return true;
     } catch {
-      this.clearGameState();
       return false;
     }
   }
 
   static clearGameState(): void {
-    try { localStorage.removeItem(CHECKPOINT_KEY); } catch { /* ignore */ }
-    try { localStorage.removeItem(OLD_GAME_STATE_KEY); } catch { /* ignore */ }
+    try { localStorage.removeItem(this.key(CHECKPOINT_KEY)); } catch { /* ignore */ }
+    try { localStorage.removeItem(this.key(OLD_GAME_STATE_KEY)); } catch { /* ignore */ }
     this.clearTurnSnapshot();
   }
 
   // ── Turn snapshot ──
 
-  static readonly TURN_SNAPSHOT_KEY = 'xiangqi-blast-turn-snapshot';
-  static readonly PREVIOUS_TURN_SNAPSHOT_KEY = 'xiangqi-blast-turn-snapshot-previous';
+  static get TURN_SNAPSHOT_KEY(): string { return this.key('xiangqi-blast-turn-snapshot'); }
+  static get PREVIOUS_TURN_SNAPSHOT_KEY(): string { return this.key('xiangqi-blast-turn-snapshot-previous'); }
 
   static initializeTurnSnapshots(data: GameSaveData): boolean {
     try {
@@ -503,16 +586,16 @@ export class SaveManager {
     let oldCheckpoint: string | null = null;
     let oldCurrent: string | null = null;
     try {
-      oldCheckpoint = localStorage.getItem(CHECKPOINT_KEY);
+      oldCheckpoint = localStorage.getItem(this.key(CHECKPOINT_KEY));
       oldCurrent = localStorage.getItem(this.TURN_SNAPSHOT_KEY);
-      localStorage.setItem(CHECKPOINT_KEY, encoded);
+      localStorage.setItem(this.key(CHECKPOINT_KEY), encoded);
       localStorage.setItem(this.TURN_SNAPSHOT_KEY, encoded);
       localStorage.removeItem(this.PREVIOUS_TURN_SNAPSHOT_KEY);
       return true;
     } catch {
       try {
-        if (oldCheckpoint === null) localStorage.removeItem(CHECKPOINT_KEY);
-        else localStorage.setItem(CHECKPOINT_KEY, oldCheckpoint);
+        if (oldCheckpoint === null) localStorage.removeItem(this.key(CHECKPOINT_KEY));
+        else localStorage.setItem(this.key(CHECKPOINT_KEY), oldCheckpoint);
         if (oldCurrent === null) localStorage.removeItem(this.TURN_SNAPSHOT_KEY);
         else localStorage.setItem(this.TURN_SNAPSHOT_KEY, oldCurrent);
       } catch { /* fail closed; caller reports the storage failure */ }
@@ -567,21 +650,21 @@ export class SaveManager {
     } catch { return null; }
   }
 
-  private static writeHash(data: HashData): void {
-    try { localStorage.setItem(HASH_KEY, JSON.stringify(data)); } catch { /* ignore */ }
+  private static writeHash(data: HashData): boolean {
+    try { localStorage.setItem(HASH_KEY, JSON.stringify(data)); return true; } catch { return false; }
   }
 
   private static readRecord(): RecordData | null {
     try {
-      const raw = localStorage.getItem(RECORD_KEY);
+      const raw = localStorage.getItem(this.key(RECORD_KEY));
       if (raw) return decode<RecordData>(raw);
       // Migration from old keys
-      return this.migrateOldRecords();
+      return this.slot === 'campaign' ? this.migrateOldRecords() : null;
     } catch { return null; }
   }
 
-  private static writeRecord(data: RecordData): void {
-    try { localStorage.setItem(RECORD_KEY, encode(data)); } catch { /* ignore */ }
+  private static writeRecord(data: RecordData): boolean {
+    try { localStorage.setItem(this.key(RECORD_KEY), encode(data)); return true; } catch { return false; }
   }
 
   private static emptyRecord(): RecordData {
@@ -595,7 +678,7 @@ export class SaveManager {
     const oldNick = (() => { try { return localStorage.getItem(OLD_NICKNAME_KEY); } catch { return null; } })();
     if (!oldHash) return null;
     const data: HashData = { hash: oldHash, nickname: oldNick ?? '' };
-    this.writeHash(data);
+    if (!this.writeHash(data)) return data;
     try { localStorage.removeItem(OLD_HASH_KEY); } catch { /* ignore */ }
     try { localStorage.removeItem(OLD_NICKNAME_KEY); } catch { /* ignore */ }
     return data;
@@ -630,7 +713,7 @@ export class SaveManager {
     if (!save && records.length === 0 && totalScore === 0 && maxLevel === 0) return null;
 
     const data: RecordData = { maxLevel, totalScore, records, save };
-    this.writeRecord(data);
+    if (!this.writeRecord(data)) return data;
     for (const k of [OLD_SAVE_KEY, OLD_RECORDS_KEY, OLD_TOTAL_KEY, OLD_MAX_LEVEL_KEY]) {
       try { localStorage.removeItem(k); } catch { /* ignore */ }
     }

@@ -1,10 +1,10 @@
 /**
- * 印谱 (Seal Book) controller — V1.0: 3星胜场驱动解锁 + 一次性奖励领取.
+ * 本地印谱展示。历史奖励发放逻辑不在首发 UI 中开放。
  * Controller — receives DomUIContext, does NOT import DomUI class.
  */
 
 import { t } from '../../i18n';
-import { SEAL_TIERS, getCurrentSealTier, getNextSealTier,
+import { SEAL_TIERS, sealArtwork, getCurrentSealTier, getNextSealTier,
   sealGoldReward, sealSoulReward, getStar3Wins, getClaimedTiers, markTierClaimed } from '../sealDefs';
 import { engineBridge } from '../../wasm/EngineBridge';
 import { showToast } from '../utils/domHelpers';
@@ -20,7 +20,6 @@ export class SealBookController {
     if (existing) { existing.remove(); }
 
     const wins = getStar3Wins();
-    const claimed = getClaimedTiers();
     const currentTier = getCurrentSealTier(wins);
     const nextTier = getNextSealTier(wins);
 
@@ -36,29 +35,16 @@ export class SealBookController {
     for (const tierDef of SEAL_TIERS) {
       const unlocked = wins >= tierDef.threshold;
       const isCurrent = unlocked && tierDef.tier === currentTier.tier;
-      const isClaimed = claimed.has(tierDef.tier);
       const name = t('seal.tier.' + tierDef.id + '.name');
       const desc = t('seal.tier.' + tierDef.id + '.desc');
-      const gold = sealGoldReward(tierDef.tier);
-      const soul = sealSoulReward(tierDef.tier);
-      const rewardHtml = `<div class="seal-cell-reward">
-        <span class="seal-reward-gold">${t('seal.rewardGold', { amount: String(gold) })}</span>
-        <span class="seal-reward-soul">${t('seal.rewardSoul', { amount: String(soul) })}</span>
-      </div>`;
-
       if (unlocked) {
-        const claimBtn = isClaimed
-          ? `<span class="seal-claimed-tag">${t('seal.rewardClaimed')}</span>`
-          : `<button class="seal-claim-btn" data-tier="${tierDef.tier}">${t('seal.rewardUnlock')}</button>`;
         cellsHtml += `
           <div class="seal-cell unlocked${isCurrent ? ' current' : ''}">
             <div class="seal-cell-stamp">
-              <img class="seal-cell-img" src="icons/seal/seal_${tierDef.id}.png" alt="${name}" onerror="this.src='icons/seal/seal_locked.png'">
+              ${sealArtwork(tierDef.id, name, 'seal-cell-img')}
             </div>
             <div class="seal-cell-name">${name}</div>
             <div class="seal-cell-desc">${desc}</div>
-            ${rewardHtml}
-            <div class="seal-claim-area">${claimBtn}</div>
           </div>`;
       } else {
         cellsHtml += `
@@ -92,14 +78,6 @@ export class SealBookController {
     overlay.querySelector('#seal-book-close')!.addEventListener('click', () => overlay.remove());
     overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
 
-    // 领取奖励按钮
-    overlay.querySelectorAll('.seal-claim-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const tier = parseInt((btn as HTMLElement).dataset.tier!, 10);
-        void this.claimTierReward(tier).then(() => this.showSealBook());
-      });
-    });
   }
 
   /** 领取某层级奖励（一次性，服务端幂等） */

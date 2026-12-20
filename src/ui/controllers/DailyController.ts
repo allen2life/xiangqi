@@ -8,7 +8,7 @@ import { itemName } from '../utils/pieceIcons';
 import { ITEM_DEFS } from '../../config';
 import { showToast } from '../utils/domHelpers';
 import { walletGrant } from '../../cloud/api';
-import { SaveManager } from '../../core/SaveManager';
+import { SaveManager, compareRuns, type RunResult } from '../../core/SaveManager';
 
 const DAILY_KEY = 'daily_state_v1';
 
@@ -36,6 +36,7 @@ interface DailyChallengeRecord {
   bestScore: number;
   bestStars: number;
   turns: number;
+  pieces?: number;
 }
 
 interface DailyState {
@@ -45,7 +46,8 @@ interface DailyState {
   tasks: DailyTask[];
   winStreak: number;                  // consecutive wins (reset on defeat)
   claimedStreakMilestones: number[];  // milestone thresholds already claimed this cycle
-  dailyChallenge?: DailyChallengeRecord;
+  dailyChallenge?: DailyChallengeRecord; // legacy
+  dailyBests?: Record<string, RunResult>;
   dailyStreak?: number;
   dailyClearedDates?: string[];
 }
@@ -127,8 +129,8 @@ function readState(): DailyState {
   return fresh;
 }
 
-function writeState(s: DailyState): void {
-  try { localStorage.setItem(DAILY_KEY, JSON.stringify(s)); } catch { /* ignore */ }
+function writeState(s: DailyState): boolean {
+  try { localStorage.setItem(DAILY_KEY, JSON.stringify(s)); return true; } catch { return false; }
 }
 
 function generateOpId(prefix: string): string {
@@ -187,10 +189,9 @@ export class DailyController {
   /** 获取指定日期（默认今日）的每日一盘战绩 */
   static getDailyChallengeRecord(dateStr = getTodayDateStr()): DailyChallengeRecord | null {
     const s = readState();
-    if (s.dailyChallenge && s.dailyChallenge.date === dateStr) {
-      return s.dailyChallenge;
-    }
-    return null;
+    const best = s.dailyBests?.[dateStr];
+    if (best) return { date: dateStr, bestScore: best.score, bestStars: best.stars, turns: best.turns, pieces: best.pieces };
+    return s.dailyChallenge?.date === dateStr ? s.dailyChallenge : null;
   }
 
   /** 获取当前每日一盘连续打卡天数 */
@@ -211,23 +212,19 @@ export class DailyController {
   }
 
   /** 记录每日一盘挑战最高成绩，并累加每日连续打卡记录 */
-  static saveDailyChallengeResult(dateStr: string, score: number, stars: number, turns: number): void {
+  static saveDailyChallengeResult(dateStr: string, score: number, stars: number, turns: number, pieces?: number): boolean {
     const s = readState();
-    const prev = s.dailyChallenge && s.dailyChallenge.date === dateStr ? s.dailyChallenge : null;
     const cleared = new Set(s.dailyClearedDates ?? []);
     cleared.add(dateStr);
-    const sortedCleared = [...cleared].sort().slice(-62);
-    s.dailyClearedDates = sortedCleared;
-    s.dailyStreak = computeDailyStreak(sortedCleared, getTodayDateStr());
-    if (!prev || score > prev.bestScore || stars > prev.bestStars) {
-      s.dailyChallenge = {
-        date: dateStr,
-        bestScore: prev ? Math.max(prev.bestScore, score) : score,
-        bestStars: prev ? Math.max(prev.bestStars, stars) : stars,
-        turns: prev && score <= prev.bestScore ? prev.turns : turns,
-      };
-    }
-    writeState(s);
+    s.dailyClearedDates = [...cleared].sort();
+    s.dailyStreak = computeDailyStreak(s.dailyClearedDates, getTodayDateStr());
+    // Legacy records combined maxima from different runs. Preserve their history
+    // and establish an independently comparable result with the first new run.
+    const bests = (s.dailyBests ??= {});
+    const result = { score, stars, turns, pieces };
+    const improved = !bests[dateStr] || compareRuns(result, bests[dateStr]) > 0;
+    if (improved) bests[dateStr] = result;
+    return writeState(s) && improved;
   }
 
   /** 生成可一键复制分享的轻量 Emoji 战报 */

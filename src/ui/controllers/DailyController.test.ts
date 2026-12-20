@@ -13,7 +13,8 @@ vi.mock('../../wasm/EngineBridge', () => ({
 vi.mock('../../cloud/api', () => ({
   walletGrant: vi.fn().mockResolvedValue({ code: 0, data: { balance: 1000, inventory: {} } }),
 }));
-vi.mock('../../core/SaveManager', () => ({
+vi.mock('../../core/SaveManager', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../core/SaveManager')>(),
   SaveManager: {
     getHash: vi.fn().mockReturnValue('abcdef0123456789abcdef0123456789'),
   },
@@ -219,6 +220,16 @@ describe('DailyController win streak', () => {
       const text = DailyController.formatDailyShareText(today, 3200, 2, 5);
       expect(text).toContain(today);
       expect(text).toContain('3200');
+    });
+    it('keeps a real run for each date when stars, turns, pieces and score disagree', () => {
+      const day = '2026-10-01';
+      DailyController.saveDailyChallengeResult(day, 5000, 2, 1, 1);
+      DailyController.saveDailyChallengeResult(day, 3000, 3, 2, 4);
+      DailyController.saveDailyChallengeResult(day, 2700, 3, 2, 3);
+      DailyController.saveDailyChallengeResult('2026-10-02', 3200, 1, 4, 6);
+      expect(DailyController.getDailyChallengeRecord(day)).toEqual({
+        date: day, bestScore: 2700, bestStars: 3, turns: 2, pieces: 3,
+      });
     });
   });
 });

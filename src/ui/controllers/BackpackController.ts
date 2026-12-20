@@ -3,20 +3,15 @@
  * Controller — receives DomUIContext, does NOT import DomUI class.
  */
 
-import { t, getLang, serverErrorMessage } from '../../i18n';
-import { SaveManager } from '../../core/SaveManager';
+import { t, getLang } from '../../i18n';
 import { ITEM_DEFS } from '../../config';
 import { engineBridge } from '../../wasm/EngineBridge';
-import { createKeyedInFlightGuard } from '../../core/itemTransaction';
-import { itemOperationCoordinator } from '../../core/itemOperation';
 import { showToast } from '../utils/domHelpers';
 import { itemName, itemIcon } from '../utils/pieceIcons';
 import { readLocalInventory, projectInventoryWithSessionSouls, getItemDetailAction } from '../utils/inventory';
 import type { DomUIContext } from '../DomUIContext';
 
 export class BackpackController {
-  private readonly runItemOp = createKeyedInFlightGuard();
-
   constructor(private ctx: DomUIContext) {}
 
   async showBackpack(): Promise<void> {
@@ -59,17 +54,14 @@ export class BackpackController {
     }
     cardsHtml += '</div>';
 
-    const hasIdentity = SaveManager.hasHash();
-    const isOnline = navigator.onLine;
-    const statusIcon = hasIdentity ? (isOnline ? '🟢' : '🔴') : '🟡';
-    const statusText = hasIdentity ? (isOnline ? t('bp.online') : t('bp.offline')) : t('bp.guestLocal');
+    const statusText = t('v1.local');
 
     overlay.innerHTML = `
       <div class="bp-card">
         <div class="bp-header">
           <h2 class="bp-title">${t('bp.title')}</h2>
           <span class="bp-balance">${t('bp.balance', { gold: balance })}</span>
-          <span class="bp-network-status">${statusIcon} ${statusText}</span>
+          <span class="bp-network-status">${statusText}</span>
         </div>
         ${tabsHtml}
         ${cardsHtml}
@@ -203,62 +195,24 @@ export class BackpackController {
     qtyInput.addEventListener('change', updateCost);
 
     const confirmBtn = overlay.querySelector('#bp-buy-confirm') as HTMLButtonElement;
-    if (!confirmBtn.disabled) {
-      confirmBtn.addEventListener('click', async () => {
-        if (confirmBtn.disabled) return;
-        const qty = Math.max(1, Math.min(99, parseInt(qtyInput.value) || 1));
-        if (!canForge(qty)) {
-          showToast(t('item.soulShortage'), 2);
-          return;
-        }
-        const hash = SaveManager.getHash();
-        if (!hash) {
-          const totalGold = qty * engineBridge.getItemPrice(itemId);
-          if (engineBridge.getPlatformGold() < totalGold) {
-            showToast(t('err.insufficient_coins'), 2);
-            return;
-          }
-          const ok = engineBridge.platformAcquireItem(itemId, qty);
-          if (ok !== 1) {
-            showToast(t('item.buyFailed'), 2);
-            return;
-          }
-          overlay.remove();
-          this.hideBackpack();
-          void this.showBackpack();
-          this.ctx.host.onBackpackItemsChanged?.(projectInventoryWithSessionSouls(this.ctx.state.inventory.items, this.ctx.state.sessionEarnedLoongSouls).loong_soul ?? 0);
-          showToast(t('item.forgeOk', { name: itemName(def) }), 1.5);
-          return;
-        }
-        const operationKey = `forge:${hash}:${itemId}:${qty}`;
-        confirmBtn.disabled = true;
-        await this.runItemOp(operationKey, async () => {
-          const result = await itemOperationCoordinator.execute({ hash, itemId, quantity: qty });
-          if (!result.definitive) {
-            showToast(t('item.buyLostResponse'), 2);
-            return false;
-          }
-          if (result.response.code !== 0 || !result.response.data || !('balance' in result.response.data)) {
-            showToast(serverErrorMessage(result.response.errCode, 'item.buyFailed'), 2);
-            return false;
-          }
-          // 统一锻造：服务端金币已扣，客户端 forgeHero 扣龙魂(若>0) + 道具入库 ×qty
-          if (engineBridge.forgeHero(itemId, qty) !== 0) {
-            showToast(t('item.soulShortage'), 2);
-            return false;
-          }
-          // 金币余额以服务端为准（锻造扣款后返回）
-          engineBridge.platformSetBalance(result.response.data.balance, 0);
-          engineBridge.platformSave();
-          overlay.remove();
-          this.hideBackpack();
-          void this.showBackpack();
-          this.ctx.host.onBackpackItemsChanged?.(projectInventoryWithSessionSouls(this.ctx.state.inventory.items, this.ctx.state.sessionEarnedLoongSouls).loong_soul ?? 0);
-          showToast(t('item.forgeOk', { name: itemName(def) }), 1.5);
-          return true;
-        });
-        if (overlay.isConnected) confirmBtn.disabled = false;
-      });
-    }
+    confirmBtn.addEventListener('click', () => {
+      if (confirmBtn.disabled || !overlay.isConnected) return;
+      const qty = Math.max(1, Math.min(99, parseInt(qtyInput.value) || 1));
+      if (!canForge(qty)) return showToast(t('item.soulShortage'), 2);
+      if (engineBridge.getPlatformGold() < qty * goldCost) {
+        showToast(t('err.insufficient_coins'), 2);
+        return;
+      }
+      // 本地引擎统一校验、扣金币和龙魂、入库、存盘。有游客身份也走同一路径。
+      if (engineBridge.platformAcquireItem(itemId, qty) !== 1) {
+        showToast(t('item.buyFailed'), 2);
+        return;
+      }
+      overlay.remove();
+      this.hideBackpack();
+      void this.showBackpack();
+      this.ctx.host.onBackpackItemsChanged?.(engineBridge.getPlatformItemCount('loong_soul'));
+      showToast(t('item.forgeOk', { name: itemName(def) }), 1.5);
+    });
   }
 }

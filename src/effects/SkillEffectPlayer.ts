@@ -1,11 +1,12 @@
 import { Container, Graphics, Sprite, Text } from 'pixi.js';
 import gsap from 'gsap';
-import { logicalToScreen, getCellSize } from '../utils/coord';
+import { lastOnRay, logicalToScreen, getCellSize } from '../utils/coord';
 import { PieceType as P, type ResolveStep, type Point } from '../core/types';
 import { type EffectTheme } from './EffectTheme';
 import type { CharacterShatterPool } from './CharacterShatterPool';
 import { getBattleSpeed, onBattleSpeedChange } from '../utils/battleSpeed';
 
+import { CONFIG } from '../config';
 import { GLYPH_TIMING } from './EffectConstants';
 
 type XY = {x:number; y:number};
@@ -120,6 +121,7 @@ export class SkillEffectPlayer {
 
     steps.forEach((step,index) => {
       const meeting = step.playerPieceIndex===-1;
+      const enemyIntercept = !!step.enemyInterceptType;
       const type = types[index] ?? P.PAWN;
       const base = baseType[type] ?? type;
       const dragon = base===P.LOONG_PIECE || base===P.LOONG_FLAME;
@@ -131,22 +133,24 @@ export class SkillEffectPlayer {
       const kills = step.targets.filter(t=>t.eid);
       const finishing = opts.lastKill===index;
       const rank = combo;
-      if (kills.length) combo++;
+      if (kills.length && !enemyIntercept) combo++;
       const targets = [...step.targets.filter(t=>!meeting || !same(t,step.origin)),...step.resisted??[]];
       const general = kills.find(p=>at(p)?.label===P.GENERAL) ?? (meeting ? kills[kills.length-1] : undefined);
       if (!targets.length && !dragon) return;
       const timing = GLYPH_TIMING[base] ?? GLYPH_TIMING.loong_piece;
-      const cast = small ? .045 : meeting ? .70 : timing[0]*(1-Math.min(rank,2)*.1);
-      const flight = small ? .085 : meeting ? .15 : timing[1];
+      const pace = enemyIntercept ? .68 : 1;
+      const cast = small ? .045 : meeting ? .70 : timing[0]*(1-Math.min(rank,2)*.1)*pace;
+      const flight = small ? .085 : meeting ? .15 : timing[1]*(enemyIntercept ? .85 : 1);
       const hit = cast+flight;
-      const tail = small ? .10 : meeting ? .65 : general ? .42 : timing[2]+(finishing ? .045 : 0);
+      const tail = small ? .10 : meeting ? .65 : general ? .42 : (timing[2]*pace)+(finishing ? .045 : 0);
       const duration = hit+tail;
       const group = root.addChild(new Container());
       group.visible = false;
-      const key = this.pool?.getPlayerKey(type) ?? '';
+      const key = (enemyIntercept ? this.pool?.getEnemyKey(type) : this.pool?.getPlayerKey(type)) ?? '';
       const parts = this.pool?.getStrokes(key);
       const rich = !lean && targets.length<=4;
-      const color = meeting || rank>0 ? gold : pigment;
+      const color = enemyIntercept ? CONFIG.COLORS.ENEMY_STROKE_ATTACK
+        : (meeting || rank>0 ? gold : pigment);
       const make = (k:string,id?:number,tint=color) => {
         const tex = id===undefined ? this.pool?.getMask(k) ?? this.pool?.getFullTexture(k)
           : this.pool?.getStrokes(k)?.[id]?.texture;
@@ -173,7 +177,7 @@ export class SkillEffectPlayer {
         group.addChild(new Graphics().circle(0,0,r).stroke({color:c,width:w}));
       const shade = meeting && !small ? group.addChild(new Graphics()
         .rect(-cell,-cell,width+2*cell,height+2*cell).fill(0x100c10)) : null;
-      const palace = base===P.GENERAL && opts.board && !meeting ? group.addChild(new Graphics()) : null;
+      const palace = base===P.GENERAL && opts.board && !meeting && !enemyIntercept ? group.addChild(new Graphics()) : null;
       if (palace && opts.board) {
         const {cols,rows} = opts.board;
         const a = logicalToScreen(Math.floor(cols/2)-1,rows-3);
@@ -188,7 +192,9 @@ export class SkillEffectPlayer {
         title.anchor.set(.5);
         title.position.set((src.x+screen(general).x)/2,(src.y+screen(general).y)/2);
       }
-      const lift = make(key,undefined,white);
+      const lift = make(key,undefined,enemyIntercept ? CONFIG.COLORS.THREAT_LINE : white);
+      const originPulse = enemyIntercept ? ring(size*.56,CONFIG.COLORS.THREAT_LINE,2.4) : null;
+      if (originPulse) originPulse.position.set(src.x,src.y);
       const split = !small && parts && this.pool?.getMask(key)
         ? parts.map((_,i)=>make(key,i,color)) : [];
       const previous = steps[index-1];
@@ -225,18 +231,29 @@ export class SkillEffectPlayer {
         switch(base) {
           case P.CHARIOT: ids=[upright ? 6 : dx<0 ? 0 : 5]; break;
           case P.ADVISOR: ids=[dx*dy>0 ? 2 : 3]; break;
-          case P.CANNON: ids=[0,1,2,3]; break;
+          // Fire the whole character. Only impact sparks use the 火 strokes.
+          case P.CANNON: break;
           case P.PAWN: if (dx && !hero) ids=[dx<0?5:6]; else if (targets.length>1 || hero) ids=[0,1,2,3,4]; break;
           case P.GENERAL: if (!meeting) ids=upright ? [4,6] : [2,3]; break;
           case P.HORSE: if (targets.length>2) ids=[0,1,2,3,4,5,6+i%4]; break;
           case P.LOONG_PIECE: case P.LOONG_FLAME: ids=parts?.map((_,j)=>j) ?? []; break;
         }
+        // One projectile travels to the farthest contact. Earlier targets still
+        // get their own impact as the projectile passes through them.
+        const end = base === P.CANNON ? lastOnRay(step.origin, target, targets) : undefined;
+        const pierced = end && !same(end, target);
+        const contactTime = pierced && !small
+          ? cast + flight * length / Math.hypot(screen(end).x - src.x, screen(end).y - src.y)
+          : hit;
         if (!this.pool?.getMask(key) || small) ids=[];
-        const shots = ids.length ? ids.map(j=>make(key,j)) : [make(key)];
-        const shadow = make(key,ids.length===1 ? ids[0] : undefined,pigment===ink ? gold : ink);
+        const shots = pierced ? [] : ids.length ? ids.map(j=>make(key,j)) : [make(key)];
+        const shadow = pierced ? null : make(key,ids.length===1 ? ids[0] : undefined,pigment===ink ? gold : ink);
         const brushShadow = ids.length>1 && !dragon && !lean ? ids.map(j=>make(key,j,pigment===ink?white:ink)) : [];
         for (const shot of shots) group.setChildIndex(shot,group.children.length-1);
-        const trail = !small && (rich || hero || rank>=2) ? make(key,ids.length===1 ? ids[0] : undefined,hero ? primary : accent) : null;
+        const cannon = base===P.CANNON && !small && !pierced;
+        const edge = cannon ? make(key,undefined,color===ink ? gold : ink) : null;
+        if (edge) group.setChildIndex(edge,group.getChildIndex(shots[0]));
+        const trail = !small && !pierced && !cannon && (rich || hero || rank>=2) ? make(key,ids.length===1 ? ids[0] : undefined,hero ? primary : accent) : null;
         const sparks = !lean && parts && (base===P.HORSE || base===P.CANNON || hero)
           ? (base===P.HORSE ? [6,7,8,9] : [0,1,2,3]).map(j=>make(key,j,white)) : [];
         const axis = meeting && !small && this.pool?.getMask(key) && target===general ? make(key,6,gold) : null;
@@ -244,14 +261,14 @@ export class SkillEffectPlayer {
         if (axis) group.setChildIndex(axis,shade ? 1 : 0);
         const screenStep = Math.max(Math.abs(target.col-step.origin.col),Math.abs(target.row-step.origin.row));
         let bridge: Container | undefined, fraction=.5;
-        if (base===P.CANNON) {
+        if (base===P.CANNON && !pierced) {
           for (let n=1;n<screenStep;n++) {
             bridge=at({col:step.origin.col+Math.sign(dx)*n,row:step.origin.row+Math.sign(dy)*n});
             if (bridge) {fraction=n/screenStep;break;}
           }
         }
         const marker = bridge || base===P.ELEPHANT || base===P.HORSE ? ring(bridge ? size*.58 : size*.105,white) : null;
-        const burst = ring(size*.49,resisted ? 0x81faff : accent,resisted?3:1.5);
+        const burst = ring(size*.49,resisted ? 0x81faff : enemyIntercept ? CONFIG.COLORS.THREAT_LINE : accent,resisted?3:enemyIntercept?2.4:1.5);
         burst.position.set(dst.x,dst.y);
         const cracks = obstacle && !resisted ? group.addChild(new Graphics()) : null;
         if (cracks) {
@@ -267,14 +284,11 @@ export class SkillEffectPlayer {
           return half;
         }) : undefined;
         const shards = resisted || small ? [] : (this.pool?.getStrokes(victimKey)??[]).map((s,j)=>({
-          obj:make(victimKey,j,primary), x:(s.centroid.x-32)/64, y:(s.centroid.y-32)/64,
+          obj:make(victimKey,j,enemyIntercept ? CONFIG.COLORS.THREAT_LINE : primary), x:(s.centroid.x-32)/64, y:(s.centroid.y-32)/64,
         }));
         const chips = !lean && !resisted ? Array.from({length:obstacle?9:rich?5:2},(_,j)=>
           group.addChild(new Graphics().poly([0,0,cell*(obstacle?.2:.09),-2,3,cell*(obstacle?.14:.06)])
             .fill(obstacle ? (j%2?0x857769:0xcbb69c) : j%2?secondary:accent))) : [];
-        // A projected jump uses a lateral offset for vertical shots. This keeps
-        // the platform visible even when the projectile travels up the board.
-        const arcX = upright ? cell*.42*(dx<0?-1:1) : 0;
         const legX = src.x+(Math.abs(target.col-step.origin.col)===2?dx/2:0);
         const legY = src.y+(Math.abs(target.row-step.origin.row)===2?dy/2:0);
         const initialY = bridge?.y ?? 0;
@@ -286,7 +300,7 @@ export class SkillEffectPlayer {
         const rotation = turn>Math.PI/2 ? turn-Math.PI : turn< -Math.PI/2 ? turn+Math.PI : turn;
         return (time:number) => {
           const t = clamp(((time-cast)/flight-stagger)/(1-stagger));
-          const elapsed = time-hit;
+          const elapsed = time-contactTime;
           const impact = clamp(elapsed/tail);
           const scatter = clamp((impact-(meeting?.11:.19))/(meeting?.5:.81));
           const fade = (small ? out(t) : out(t*5))*(1-clamp(impact*3));
@@ -302,10 +316,11 @@ export class SkillEffectPlayer {
             pose(axis,src.x+dx*a*.5,src.y+dy*a*.5,1.1,a*(1-clamp(impact*3)),angle-Math.PI/2,a*length/(size*.6));
             pose(king,dst.x,dst.y,1+.22*a,out((time-.15)/.15)*(1-clamp(impact*3)));
           }
-          if (time<cast) {
+          if (!shadow || time<cast) {
             shots.forEach(s=>s.alpha=0);
             brushShadow.forEach(s=>s.alpha=0);
-            shadow.alpha=0;
+            if (shadow) shadow.alpha=0;
+            if (edge) edge.alpha=0;
             if (trail) trail.alpha=0;
           } else {
             let x=src.x+dx*t, y=src.y+dy*t;
@@ -321,10 +336,12 @@ export class SkillEffectPlayer {
               sy=verticalStroke ? stretch : 1.55;
               x=src.x+dx*out(t)*.5; y=src.y+dy*out(t)*.5;
             } else if (base===P.CANNON) {
-              const arc = Math.sin(Math.PI*(t<fraction ? .5*t/fraction : .5+.5*(t-fraction)/(1-fraction)));
-              x+=arcX*arc;
-              y-=cell*(upright?.23:.66)*arc;
-              scale=sy=.76+.75*out(t)+.46*clamp((t-.77)*4.35);
+              const h = Math.sin(Math.PI*.5*(t<fraction ? t/fraction : (1-t)/(1-fraction)));
+              const lift = cell*h;
+              pose(shadow,x+.27*lift,y+.42*lift,cell*(.62-.09*h)/size,fade*(.65-.16*h));
+              y-=.15*lift;
+              scale=cell*(.72+.48*h)/size;
+              sy=scale*(1-.09*h);
             } else if (base===P.HORSE) {
               const jump = Math.sin(Math.PI*t);
               const stride = clamp((t-.30)/.62);
@@ -348,15 +365,14 @@ export class SkillEffectPlayer {
               y-=Math.sin(rot)*ox+Math.cos(rot)*oy;
             }
             if (resisted) { x-=dx*.18*impact; y-=dy*.18*impact; rot+=impact*.8; }
-            pose(shadow,x+1.5,y+2,scale,fade*(ids.length>1?.26:.8),rot,sy);
+            if (edge) pose(edge,x+cell*.012,y+cell*.028,scale,fade*.85,rot,sy);
+            else pose(shadow,x+1.5,y+2,scale,fade*(ids.length>1?.26:.8),rot,sy);
             if (trail) pose(trail,x-dx*.065,y-dy*.065,scale,fade*(hero||rank>1?.65:.36),rot,sy);
             shots.forEach((s,j)=>{
               const wave = dragon && !small ? Math.sin(Math.PI*t) : 0;
               const shift = wave*cell*Math.sin(t*8-j*.58)*.42;
-              const offset = base===P.CANNON && !small ? .19*size*scale : 0;
-              const expand = base===P.CANNON ? (j-1.5)*size*.07*clamp((t-.78)/.22) : 0;
-              if (brushShadow[j]) pose(brushShadow[j],x+offset+expand+1.4,y+1.8,scale,fade*.94,rot,sy);
-              pose(s,x+offset+expand+shift*dy/length-wave*j*dx*.027,y-shift*dx/length-wave*j*dy*.027,
+              if (brushShadow[j]) pose(brushShadow[j],x+1.4,y+1.8,scale,fade*.94,rot,sy);
+              pose(s,x+shift*dy/length-wave*j*dx*.027,y-shift*dx/length-wave*j*dy*.027,
                 scale,fade,rot,sy);
               s.tint = elapsed>=0 ? white : color;
             });
@@ -452,9 +468,13 @@ export class SkillEffectPlayer {
             sx=sy=1-.16*charge;
             glow=targets.some(p=>p.col===step.origin.col ? j===6 : j===0||j===5);
           }
-          s.tint=glow ? white : color;
+          s.tint=glow ? (enemyIntercept ? CONFIG.COLORS.THREAT_LINE : white) : color;
           pose(s,src.x+x,src.y+y,sx,1-clamp(travel*3),rot,sy);
         });
+        if (originPulse) {
+          originPulse.alpha = .92 * (1 - clamp(travel * 1.4));
+          originPulse.scale.set(1 + .25 * out(u));
+        }
         breaks.forEach(mark=>mark.alpha=1-out(after*3));
         paths.forEach(drawPath=>drawPath(time));
         if (home && stage && !lean && !stage.destroyed) {
@@ -473,7 +493,7 @@ export class SkillEffectPlayer {
         opts.onHit?.(index);
       },[],start+hit);
       tl.call(()=>opts.onRemove?.(index,this.skipped),[],start+hit+tail*(meeting?.62:.47));
-      start+=hit+(small ? tail : meeting ? tail : Math.min(.115,tail*.53));
+      start+=hit+(small ? tail : meeting ? tail : enemyIntercept ? Math.min(.09,tail*.45) : Math.min(.115,tail*.53));
     });
     if (!tl.duration()) { this.cleanup?.(); done(); return; }
     tl.play();

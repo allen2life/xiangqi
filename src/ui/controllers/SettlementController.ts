@@ -6,12 +6,11 @@
 import { CAMPAIGN_LEVEL_COUNT } from '../../config/levelMeta';
 import { t } from '../../i18n';
 import { BONUS_NAMES } from '../utils/inventory';
-import { SEAL_TIERS } from '../sealDefs';
+import { SEAL_TIERS, sealArtwork } from '../sealDefs';
 import { ITEM_DEFS } from '../../config';
 import { engineBridge } from '../../wasm/EngineBridge';
 import { itemName } from '../utils/pieceIcons';
-import { showToast, copyToClipboard } from '../utils/domHelpers';
-import { DailyController } from './DailyController';
+import { showToast } from '../utils/domHelpers';
 import type { DomUIContext } from '../DomUIContext';
 import type { SettlementData } from '../UIBridge';
 
@@ -127,6 +126,7 @@ export class SettlementController {
       </div>`;
     }).join('');
 
+    const seal = data.seal && SEAL_TIERS[data.seal.tier];
     const cardCls = `victory-card victory-card-enter${fullStars ? ' victory-card-fullstars' : ''}`;
     el.innerHTML = `
       <div class="${cardCls}">
@@ -138,8 +138,16 @@ export class SettlementController {
             <span class="victory-title victory-score">${data.finalScore}</span>
           </div>
         </div>
+        <div class="v1-result">
+          ${t('v1.result', { turns: data.turnCount, pieces: data.usedPieces ?? '–' })}
+          ${data.personalBest ? `<strong>${t('v1.best')}</strong>` : ''}
+          ${data.unlockEndless ? `<strong>${t('v1.unlocked')}</strong>` : ''}
+          ${data.campaignFinished ? `<strong>${t('v1.finished')}</strong>` : ''}
+          ${data.challengeStatus ? `<strong>${data.challengeStatus}</strong>` : ''}
+        </div>
         <div class="star-conditions stagger-item" style="animation-delay:0.12s">${starConditions}</div>
-        <div class="settlement-card stagger-item" style="animation-delay:0.2s">
+        <details class="settlement-card v1-details">
+          <summary>${t('v1.details')}</summary>
           <div class="section-title">${t('settlement.combat')}</div>${combatHtml}
           <div class="settlement-row total"><span>${t('settlement.combatTotal')}</span><span class="val green">${combatTotal}</span></div>
           <div class="section-title section-title-spaced">${t('settlement.starSection')}</div>
@@ -147,29 +155,25 @@ export class SettlementController {
           <div class="section-title section-title-spaced">${t('settlement.final')}</div>
           ${multHtml}
           <div class="settlement-row final"><span>${t('settlement.levelScore')}</span><span class="val gold">${data.finalScore}</span></div>
-          <div class="settlement-row total-score"><span>${t('settlement.totalScore')}</span><span class="val gold">${data.totalScore}</span></div>
-        </div>
+          ${data.totalScore ? `<div class="settlement-row total-score"><span>${t('settlement.totalScore')}</span><span class="val gold">${data.totalScore}</span></div>` : ''}
+        </details>
         <div class="victory-btns stagger-item" style="animation-delay:0.28s">
           ${replayMode
             ? `<button class="victory-btn-text replay-again" id="btn-replay-again">${t('replay.again')}</button>
                <button class="victory-btn-text challenge-this" id="btn-challenge-this">${t('replay.challenge')}</button>
                <button class="victory-btn-icon menu" id="btn-menu" title="${t('btn.menu')}">⌂</button>`
-            : data.dailyDate
-              ? `<button class="victory-btn-icon retry" id="btn-retry" title="${t('btn.retry')}">↻</button>
-                 <button class="victory-btn-text next" id="btn-daily-copy">${t('daily.copyBtn')}</button>
-                 <button class="victory-btn-icon menu" id="btn-menu" title="${t('btn.menu')}">⌂</button>`
-              : `<button class="victory-btn-icon retry" id="btn-retry" title="${t('btn.retry')}">↻</button>
-                 <button class="victory-btn-text next" id="btn-next">${t(engineBridge.formationPar && data.level === CAMPAIGN_LEVEL_COUNT ? 'formation.endless' : 'btn.nextLevel')}</button>
-                 <button class="victory-btn-icon menu" id="btn-menu" title="${t('btn.menu')}">⌂</button>`
-          }
+            : data.dailyDate || data.challengeStatus
+              ? `<button class="victory-btn-text next" id="btn-retry">${t('v1.retry')}</button>
+                 <button class="victory-btn-icon menu" id="btn-menu" aria-label="${t('btn.menu')}">⌂</button>`
+              : `<button class="victory-btn-icon retry" id="btn-retry" aria-label="${t('btn.retry')}">↻</button>
+                 <button class="victory-btn-text next" id="btn-next">${t(data.campaignFinished ? 'formation.endless' : 'btn.nextLevel')}</button>
+                 <button class="victory-btn-icon menu" id="btn-menu" aria-label="${t('btn.menu')}">⌂</button>`}
         </div>
-        ${replayMode ? '' : `<div class="victory-publish-row stagger-item" style="animation-delay:0.34s">
-          <button class="victory-btn-text share" id="btn-victory-share">${t('victory.btnShare')}</button>
-          <button class="victory-btn-text challenge-this" id="btn-victory-invite">${t('victory.btnInvite')}</button>
-          <button class="victory-btn-text rank" id="btn-victory-rank">${t('victory.btnRank')}</button>
-          <button class="victory-btn-text publish" id="btn-victory-publish">${t('victory.btnPublish')}</button>
+        ${replayMode || data.endless ? '' : `<div class="victory-publish-row v1-share">
+          ${data.formationName ? `<button class="victory-btn-text" id="btn-puzzle">${t('v1.puzzle')}</button>` : ''}
+          <button class="victory-btn-text challenge-this" id="btn-victory-invite">${t('v1.invite')}</button>
         </div>`}
-        ${data.seal ? `<div class="seal-stamp seal-tier-${data.seal.tier}${data.seal.promoted ? ' promoted' : ''}" id="victory-seal" title="${t('seal.bookTitle')}"><img class="seal-img" src="icons/seal/seal_${SEAL_TIERS[data.seal.tier].id}.png" alt="${t('seal.tier.' + SEAL_TIERS[data.seal.tier].id + '.name')}"></div>` : ''}
+        ${seal ? `<button type="button" class="seal-stamp seal-tier-${seal.tier}${data.seal?.promoted ? ' promoted' : ''}" id="victory-seal" title="${t('seal.bookTitle')}">${sealArtwork(seal.id, t('seal.tier.' + seal.id + '.name'), 'seal-img')}</button>` : ''}
       </div>`;
     el.classList.remove('hidden');
     if (data.seal) {
@@ -192,19 +196,9 @@ export class SettlementController {
       document.getElementById('btn-challenge-this')!.addEventListener('click', () => { this.hideVictory(); onRestart(); });
     } else {
       document.getElementById('btn-next')?.addEventListener('click', () => { this.hideVictory(); onNext(); });
-      document.getElementById('btn-daily-copy')?.addEventListener('click', async () => {
-        if (!data.dailyDate) return;
-        const summary = DailyController.formatDailyShareText(data.dailyDate, data.finalScore, data.totalStars, data.turnCount);
-        const ok = await copyToClipboard(summary);
-        showToast(ok ? t('daily.copied') : t('replay.copyFail'), 2.2);
-      });
       document.getElementById('btn-retry')!.addEventListener('click', () => { this.hideVictory(); onRestart(); });
-      document.getElementById('btn-victory-publish')!.addEventListener('click', () => {
-        this.ctx.host.onShowPublishPanel?.();
-      });
-      document.getElementById('btn-victory-rank')!.addEventListener('click', () => { this.hideVictory(); this.ctx.host.onLeaderboardCurrentLevel?.(); });
-      document.getElementById('btn-victory-invite')?.addEventListener('click', () => { this.ctx.host.onCopyChallengeLink?.(); });
-      document.getElementById('btn-victory-share')!.addEventListener('click', () => { this.ctx.host.onShareReplay?.(); });
+      document.getElementById('btn-victory-invite')?.addEventListener('click', () => this.ctx.host.onCopyChallengeLink?.());
+      document.getElementById('btn-puzzle')?.addEventListener('click', () => this.ctx.host.onShareInvite?.());
     }
   }
 
@@ -219,14 +213,12 @@ export class SettlementController {
         <div class="defeat-reason stagger-item-defeat" style="animation-delay:0.15s">${reasonText}</div>
         <div class="victory-btns victory-btns-spaced stagger-item-defeat" style="animation-delay:0.25s">
           <button class="victory-btn-icon retry retry-pulse" id="btn-retry-d" title="${t('defeat.retryHint')}">↻</button>
-          <button class="victory-btn-icon rank" id="btn-defeat-rank" title="${t('btn.levelRank')}">📊</button>
           <button class="victory-btn-icon menu" id="btn-menu-d" title="${t('btn.menu')}">⌂</button>
         </div>
       </div>`;
     el.classList.remove('hidden');
     document.getElementById('btn-retry-d')!.addEventListener('click', () => { this.hideVictory(); onRestart(); });
     document.getElementById('btn-menu-d')!.addEventListener('click', () => { this.hideVictory(); onMenu(); });
-    document.getElementById('btn-defeat-rank')!.addEventListener('click', () => { this.hideVictory(); this.ctx.host.onLeaderboardCurrentLevel?.(); });
   }
 
   /** 宝箱三选一：胜利后弹出 3 个宝箱，玩家选 1 个获得随机奖励 */
@@ -255,7 +247,12 @@ export class SettlementController {
       </div>`;
     document.body.appendChild(overlay);
 
-    const close = () => { overlay.remove(); onClose(); };
+    let opening = false;
+    const close = () => {
+      if (opening || !overlay.isConnected) return;
+      overlay.remove();
+      onClose();
+    };
 
     overlay.querySelector('#chest-skip')!.addEventListener('click', close);
     overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
@@ -263,17 +260,20 @@ export class SettlementController {
     overlay.querySelectorAll('.chest-box').forEach(el => {
       el.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (opening || !overlay.isConnected) return;
+        opening = true;
+        overlay.querySelectorAll<HTMLButtonElement>('.chest-box').forEach(box => { box.disabled = true; });
         const idx = Number((el as HTMLElement).dataset.chestIndex);
         const reward = rewards[idx];
         const openedBox = el as HTMLButtonElement;
 
         // Phase 1: 摇晃动画
         openedBox.classList.add('shaking');
-        openedBox.disabled = true;
+        deliverReward(reward);
 
         // Phase 2: 延迟后揭晓（仪式感）
         setTimeout(() => {
-          deliverReward(reward);
+          opening = false;
 
           // 揭晓所有宝箱
           overlay.querySelectorAll('.chest-box').forEach((box, i) => {
