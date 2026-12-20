@@ -63,6 +63,11 @@ const STRINGS: Record<MakerLang, Record<string, string>> = {
     'challenge.beatAuthor': '更胜一筹！你的破法超越了出题者',
     'challenge.tieAuthor': '旗鼓相当！与出题者打成平手',
     'challenge.belowAuthor': '成功破阵！还可以试试更精妙的解法',
+    'result.title': '好友已破阵！',
+    'result.friendWon': '好友打出了更优战绩！',
+    'result.tie': '棋逢对手，战绩打平！',
+    'result.authorHeld': '你的战绩更胜一筹！',
+    'result.playBoard': '再玩这局',
 
     'stat.pieces': '用子',
     'stat.turns': '回合',
@@ -177,6 +182,11 @@ const STRINGS: Record<MakerLang, Record<string, string>> = {
     'challenge.beatAuthor': 'Outplayed! You beat the creator’s line',
     'challenge.tieAuthor': 'Dead even with the creator!',
     'challenge.belowAuthor': 'Cleared! Can you find an even cleaner line?',
+    'result.title': 'Friend Cracked Your Trap!',
+    'result.friendWon': 'Your friend beat your benchmark!',
+    'result.tie': 'Dead even — exact tie!',
+    'result.authorHeld': 'Your benchmark still holds!',
+    'result.playBoard': 'Play This Board',
 
     'stat.pieces': 'Pieces',
     'stat.turns': 'Turns',

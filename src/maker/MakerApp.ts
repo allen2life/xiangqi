@@ -161,6 +161,9 @@ export class MakerApp {
       this.challengeAuthor = parsed.data.author;
       this.challengeFriendResult = parsed.data.friendResult;
       this.enterChallengeMode();
+      if (parsed.data.friendResult) {
+        this.showFriendResultModal(parsed.data.friendResult);
+      }
     }
   }
 
@@ -720,6 +723,44 @@ export class MakerApp {
 
     this.elModal.querySelector('[data-act="back-edit"]')?.addEventListener('click', () => {
       this.enterEditMode(false);
+    });
+  }
+
+  private showFriendResultModal(friend: AuthorRecord): void {
+    let verdictText = '';
+    if (this.challengeAuthor) {
+      const cmp = compareMakerRecords(friend, this.challengeAuthor);
+      verdictText = cmp > 0 ? mt('result.friendWon') : cmp === 0 ? mt('result.tie') : mt('result.authorHeld');
+    }
+
+    this.openModal(`
+      <div class="modal-card victory" data-testid="friend-result-modal">
+        <div class="modal-stars">${'★'.repeat(friend.stars)}</div>
+        <div class="modal-title">${mt('result.title')}</div>
+        ${verdictText ? `<div class="modal-sub highlight">${verdictText}</div>` : ''}
+        <div class="stat-grid">
+          <div class="stat-box"><span class="stat-k">${mt('stat.pieces')}</span><span class="stat-v">${friend.pieces}</span></div>
+          <div class="stat-box"><span class="stat-k">${mt('stat.turns')}</span><span class="stat-v">${friend.turns}</span></div>
+          <div class="stat-box"><span class="stat-k">${mt('stat.score')}</span><span class="stat-v">${friend.score}</span></div>
+        </div>
+        ${this.challengeAuthor ? `<div class="compare-line">${mt('challenge.authorBench', {
+          stars: this.challengeAuthor.stars,
+          pieces: this.challengeAuthor.pieces,
+          turns: this.challengeAuthor.turns,
+          score: this.challengeAuthor.score,
+        })}</div>` : ''}
+        <div class="modal-actions">
+          <button type="button" class="primary-btn glow full" data-act="counter-from-result">${mt('btn.counterChallenge')}</button>
+          <button type="button" class="secondary-btn full" data-act="play-from-result">${mt('result.playBoard')}</button>
+        </div>
+      </div>
+    `);
+
+    this.elModal.querySelector('[data-act="counter-from-result"]')?.addEventListener('click', () => {
+      this.showCounterChallengeModal();
+    });
+    this.elModal.querySelector('[data-act="play-from-result"]')?.addEventListener('click', () => {
+      this.closeModal();
     });
   }
 

@@ -9,6 +9,12 @@ import { MakerApp } from './MakerApp';
 import './maker.css';
 
 async function bootstrap(): Promise<void> {
+  // Proactively clear any legacy formal-game Service Worker on the same origin
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.getRegistrations()
+      .then((regs) => regs.forEach((r) => { void r.unregister(); }))
+      .catch(() => {});
+  }
   // Load official WASM engine & piece icons in parallel
   await Promise.all([loadEngine(), preloadPieceIcons()]);
   void AudioManager.getInstance().initialize().catch(() => {});
