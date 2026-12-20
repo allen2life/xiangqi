@@ -7,8 +7,7 @@ import { StartupLoaderView } from './loading/StartupLoaderView';
 import { createStartupTasks, type StartupResources } from './loading/startupTasks';
 import './ui/index.css';
 import './ui/startup.css';
-import './maker/maker.css';
-import { MakerApp } from './maker/MakerApp';
+import type { MakerApp } from './maker/MakerApp';
 import { initVersionWatermark } from './utils/versionWatermark';
 import { initRenderLoop, renderNow, RES_KEY } from './utils/renderLoop';
 
@@ -109,6 +108,7 @@ function mountGame(app: Application): void {
     }
   };
   let maker: MakerApp | null = null;
+  let makerLoading: Promise<void> | null = null;
   let inMaker = false;
 
   const exitMakerToLobby = () => {
@@ -128,10 +128,25 @@ function mountGame(app: Application): void {
     game.hideLobby();
     setFormalPanelsHidden(true);
     makerShell?.classList.remove('hidden');
-    if (!maker) {
-      maker = new MakerApp(app, { onExitToLobby: exitMakerToLobby });
-    } else {
+    if (maker) {
       maker.activate(initialSearch);
+      renderNow();
+      return;
+    }
+    if (!makerLoading) {
+      makerLoading = Promise.all([
+        import('./maker/MakerApp'),
+        import('./maker/maker.css'),
+      ]).then(([{ MakerApp: MakerAppCtor }]) => {
+        if (!inMaker) return;
+        maker = new MakerAppCtor(app, { onExitToLobby: exitMakerToLobby });
+        renderNow();
+      }).catch((err) => {
+        console.error('[Maker] Failed to load:', err);
+        if (inMaker) exitMakerToLobby();
+      }).finally(() => {
+        makerLoading = null;
+      });
     }
     renderNow();
   };

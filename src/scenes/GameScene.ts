@@ -1230,6 +1230,15 @@ export class GameScene {
       const markers: PreviewTargetMarker[] = hits.map(p => ({ col: p.col, row: p.row, kind: 'kill' }));
       const general = this.turnManager.enemyUnits.find(u => u.alive && u.pieceType === PieceType.GENERAL);
       const wins = !selfIntercept && hits.some(p => general?.position?.col === p.col && general.position.row === p.row);
+      const remainingGuardPositions = this.turnManager.enemyUnits
+        .filter(u => this.isRoyalGuardUnit(u) && u.position && !hits.some(h => h.col === u.position!.col && h.row === u.position!.row))
+        .map(u => u.position!);
+      const shieldedGeneralHit = !wins && !!general?.position
+        && remainingGuardPositions.length > 0
+        && range.some(p => p.col === general.position!.col && p.row === general.position!.row);
+      if (shieldedGeneralHit && general?.position) {
+        markers.push({ col: general.position.col, row: general.position.row, kind: 'shield' });
+      }
       const attackerChar = selfIntercept
         ? (ENEMY_PIECE_CHARS[selfIntercept.attackerType] || PIECE_LABELS[selfIntercept.attackerType] || '')
         : '';
@@ -1242,9 +1251,21 @@ export class GameScene {
             : t('formation.allyIntercepted', { n: loss }))
           : wins ? t('formation.finish')
           : hits.length ? t('formation.preview', { n: hits.length, pieces: new Set(hits.map(p => p.step)).size })
+          : shieldedGeneralHit ? t('preview.shieldBlocked')
           : t('formation.setup');
-      const badgeColor = selfIntercept ? CONFIG.COLORS.THREAT_LINE : loss > 0 ? 0xff9f43 : (hits.length ? 0xffd700 : 0x8de8dc);
+      const badgeColor = selfIntercept
+        ? CONFIG.COLORS.THREAT_LINE
+        : loss > 0
+          ? 0xff9f43
+          : hits.length
+            ? 0xffd700
+            : shieldedGeneralHit
+              ? 0x00d2d3
+              : 0x8de8dc;
       this.intersectionRenderer.showPreviewMarkers(col, row, markers, summary, badgeColor);
+      if (shieldedGeneralHit && general?.position) {
+        this.intersectionRenderer.showShieldTethers(general.position, remainingGuardPositions);
+      }
       paths(hits);
       if (inspect.intercepts.length > 0) {
         this.intersectionRenderer.showThreatSources(
@@ -1290,6 +1311,7 @@ export class GameScene {
     let shields = 0;
     let allies = 0;
     let willDecapitate = false;
+    let shieldedGeneralPos: { col: number; row: number } | null = null;
 
     for (const p of range) {
       const enemy = this.turnManager.enemyUnits.find(
@@ -1310,6 +1332,7 @@ export class GameScene {
           markers.push({ col: p.col, row: p.row, kind: 'kill' });
         } else {
           shields++;
+          if (blockedByGuard) shieldedGeneralPos = { col: p.col, row: p.row };
           markers.push({ col: p.col, row: p.row, kind: 'shield' });
         }
       }
@@ -1339,11 +1362,17 @@ export class GameScene {
       summary = t('preview.allyRisk', { n: allies });
       badgeColor = 0xff6b35;
     } else if (shields > 0) {
-      summary = t('preview.immune');
+      summary = shieldedGeneralPos ? t('preview.shieldBlocked') : t('preview.immune');
       badgeColor = 0x00d2d3;
     }
 
     this.intersectionRenderer.showPreviewMarkers(col, row, markers, summary, badgeColor);
+    if (shieldedGeneralPos) {
+      const aliveGuardPositions = this.turnManager.enemyUnits
+        .filter(u => this.isRoyalGuardUnit(u) && !preKilledIds.has(u.id) && u.position)
+        .map(u => u.position!);
+      this.intersectionRenderer.showShieldTethers(shieldedGeneralPos, aliveGuardPositions);
+    }
     paths([]);
   }
 

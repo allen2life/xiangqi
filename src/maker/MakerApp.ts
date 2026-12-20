@@ -571,12 +571,15 @@ export class MakerApp {
 
     // Battle mode (Trial / Challenge)
     const bs = this.battleState;
+    const isEn = getMakerLang() === 'en';
     const handCards = (bs?.hand ?? []).map((p, idx) => {
       const label = PIECE_LABELS[p.pieceType] ?? '兵';
+      const enSub = isEn ? `<span class="hand-en-label" aria-hidden="true">${mt(`piece.${p.pieceType}`)}</span>` : '';
       const selected = bs?.selectedIndex === idx;
       return `
         <button type="button" class="hand-card ${selected ? 'selected' : ''}" data-hand="${idx}" data-testid="hand-card-${idx}">
           <span class="hand-hanzi">${label}</span>
+          ${enSub}
         </button>
       `;
     }).join('');

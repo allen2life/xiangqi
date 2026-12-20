@@ -976,6 +976,27 @@ html[lang="en"] body {
   pointer-events: none;
 }
 
+/* Overseas EN mode: crisp English piece micro-label pill at bottom rim */
+html[lang="en"] .hand-pieces { padding-bottom: 8px; }
+.hand-piece .hand-en-label {
+  position: absolute;
+  bottom: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: #f8ebca;
+  background: rgba(12, 16, 28, 0.92);
+  border: 1px solid rgba(212, 175, 55, 0.58);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
 /* 🎲 Debug dice button */
 .debug-dice-btn {
   margin-left: 8px; padding: 4px 8px; font-size: 16px; cursor: pointer;

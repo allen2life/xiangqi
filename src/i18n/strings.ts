@@ -108,6 +108,7 @@ export const STRINGS: StringMap = {
   'preview.decapitate': ['⚡ 破盾斩首！', '⚡ Decapitate!'],
   'preview.allyRisk': ['⚠ 误伤 {n}', '⚠ Ally -{n}'],
   'preview.immune': ['🛡 护盾/高防', '🛡 Shielded'],
+  'preview.shieldBlocked': ['🛡 护盾阻挡 — 先清护卫', '🛡 Shield blocks shot — clear guard first'],
   'preview.noTarget': ['无目标', 'No target'],
   'toast.stormHero': ['⚡ 蓄能满格！免费获得英雄棋子', '⚡ Energy Full! Free Hero piece added'],
   'callout.horseCannon': ['马后炮·绝杀', 'Horse & Cannon!'],

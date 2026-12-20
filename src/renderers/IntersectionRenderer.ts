@@ -426,7 +426,12 @@ export class IntersectionRenderer {
       const w=meeting?3:1.8;
       const mark=(p:Point,platform=false)=>{
         const c=pos(p);
-        g.circle(c.x,c.y,platform?r+2:4).stroke({color,width:2});
+        if (platform) {
+          g.circle(c.x,c.y,r+2).stroke({color,width:2.2,alpha:0.95});
+          g.circle(c.x,c.y,r+6).stroke({color,width:1.1,alpha:0.45});
+        } else {
+          g.circle(c.x,c.y,4).stroke({color,width:2});
+        }
       };
       if (kind===PieceType.CANNON) {
         const dist=Math.max(Math.abs(dx),Math.abs(dy));
@@ -483,9 +488,23 @@ export class IntersectionRenderer {
             (!horse && formation && (origin.row<5 || end.row<5))) continue;
         if(!occupied(mid,0)) continue;
         const a=pos(mid), b=pos(origin);
-        const cx=(a.x+b.x)/2,cy=(a.y+b.y)/2;
-        g.moveTo(cx-5,cy+4).lineTo(cx-1,cy-4).moveTo(cx+1,cy+4).lineTo(cx+5,cy-4)
-          .stroke({width:2.5,color:hits.some(p=>same(p,mid))?0x93f3e4:0xff7055});
+        const willClear = hits.some(p=>same(p,mid));
+        const blockColor = willClear ? 0x93f3e4 : 0xff5252;
+        // Dashed stop-line from origin to blocking piece + ring around blocker
+        const segs = 4;
+        for (let s = 0; s < segs; s += 2) {
+          const t0 = s / segs, t1 = Math.min(1, (s + 1) / segs);
+          g.moveTo(b.x + (a.x - b.x) * t0, b.y + (a.y - b.y) * t0)
+            .lineTo(b.x + (a.x - b.x) * t1, b.y + (a.y - b.y) * t1)
+            .stroke({ width: 2.2, color: blockColor, alpha: 0.85 });
+        }
+        g.circle(a.x, a.y, r + 2.5).stroke({ width: 2.2, color: blockColor, alpha: 0.9 });
+        // Crisp circular X badge halfway between origin and blocking piece
+        const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+        g.circle(cx, cy, 7.5).fill({ color: 0x1b1114, alpha: 0.92 }).stroke({ width: 1.6, color: blockColor });
+        g.moveTo(cx - 3.2, cy - 3.2).lineTo(cx + 3.2, cy + 3.2)
+          .moveTo(cx + 3.2, cy - 3.2).lineTo(cx - 3.2, cy + 3.2)
+          .stroke({ width: 2, color: blockColor });
       }
     }
     // Show potential paths even on setup moves without a victim.
@@ -498,6 +517,44 @@ export class IntersectionRenderer {
       route(origin,p,type,0);
     }
     if (cannon && flights.length) this.animateCannons(flights,cannon);
+  }
+
+  /** Draw cyan shield-tether lines from alive Royal Guard(s) to a shielded General. */
+  showShieldTethers(general: Point, guards: Point[]): void {
+    if (!guards.length) return;
+    const g = this.previewMarkerGfx;
+    const target = logicalToScreen(general.col, general.row);
+    const r = Math.max(15, (Layout.pieceRadius || 20) + 2);
+    const color = 0x00e5ff;
+
+    for (const guard of guards) {
+      const from = logicalToScreen(guard.col, guard.row);
+      // Highlight the Royal Guard powering the shield
+      g.circle(from.x, from.y, r + 2)
+        .fill({ color, alpha: 0.14 })
+        .stroke({ width: 2.2, color, alpha: 0.95 });
+      const dx = target.x - from.x;
+      const dy = target.y - from.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= 8) continue;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const startX = from.x + ux * (r * 0.75);
+      const startY = from.y + uy * (r * 0.75);
+      const endX = target.x - ux * (r * 0.75);
+      const endY = target.y - uy * (r * 0.75);
+      const span = Math.hypot(endX - startX, endY - startY);
+      const dashLen = 7;
+      const gapLen = 5;
+      let d = 0;
+      while (d < span) {
+        const dEnd = Math.min(d + dashLen, span);
+        g.moveTo(startX + ux * d, startY + uy * d)
+          .lineTo(startX + ux * dEnd, startY + uy * dEnd)
+          .stroke({ width: 2.2, color, alpha: 0.92 });
+        d += dashLen + gapLen;
+      }
+    }
   }
 
   clearPreviewMarkers(): void {

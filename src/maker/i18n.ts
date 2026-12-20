@@ -1,6 +1,6 @@
-export type MakerLang = 'zh' | 'en';
+import { getLang, setLang } from '../i18n';
 
-const LANG_KEY = 'xqb_maker_v1_lang';
+export type MakerLang = 'zh' | 'en';
 
 const STRINGS: Record<MakerLang, Record<string, string>> = {
   zh: {
@@ -245,37 +245,21 @@ const STRINGS: Record<MakerLang, Record<string, string>> = {
   },
 };
 
-let currentLang: MakerLang = detectInitialLang();
 const listeners = new Set<() => void>();
 
-function detectInitialLang(): MakerLang {
-  if (typeof window !== 'undefined') {
-    try {
-      const saved = localStorage.getItem(LANG_KEY);
-      if (saved === 'zh' || saved === 'en') return saved;
-    } catch { /* ignore */ }
-    const urlLang = new URLSearchParams(window.location.search).get('lang');
-    if (urlLang === 'zh' || urlLang === 'en') return urlLang;
-    const nav = (navigator.language || '').toLowerCase();
-    if (nav && !nav.startsWith('zh')) return 'en';
-  }
-  return 'zh';
+if (typeof window !== 'undefined') {
+  window.addEventListener('langchange', () => {
+    for (const fn of listeners) fn();
+  });
 }
 
 export function getMakerLang(): MakerLang {
-  return currentLang;
+  return getLang();
 }
 
 export function setMakerLang(lang: MakerLang): void {
-  if (currentLang === lang) return;
-  currentLang = lang;
-  if (typeof document !== 'undefined') {
-    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
-  }
-  try {
-    localStorage.setItem(LANG_KEY, lang);
-  } catch { /* ignore */ }
-  for (const fn of listeners) fn();
+  if (getLang() === lang) return;
+  setLang(lang);
 }
 
 export function onMakerLangChange(fn: () => void): () => void {
@@ -284,7 +268,7 @@ export function onMakerLangChange(fn: () => void): () => void {
 }
 
 export function mt(key: string, params?: Record<string, string | number>): string {
-  const dict = STRINGS[currentLang] ?? STRINGS.zh;
+  const dict = STRINGS[getLang()] ?? STRINGS.en;
   let text = dict[key] ?? STRINGS.zh[key] ?? key;
   if (params) {
     for (const [k, v] of Object.entries(params)) {

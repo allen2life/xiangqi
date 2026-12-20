@@ -79,5 +79,18 @@ export default defineConfig(({ mode }) => ({
   build: {
     target: 'es2020',
     outDir: mode === 'pages' ? 'dist-pages' : 'dist',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/pixi.js') || id.includes('node_modules/@pixi/') || id.includes('node_modules/earcut') || id.includes('node_modules/eventemitter3')) {
+            return 'vendor-pixi';
+          }
+          if (id.includes('node_modules/gsap')) {
+            return 'vendor-gsap';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 }));

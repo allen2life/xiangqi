@@ -16,10 +16,22 @@ import { getBattleSpeed, setBattleSpeed, onBattleSpeedChange } from '../../utils
 import type { DomUIContext } from '../DomUIContext';
 import type { HUDData, PieceInfo } from '../UIBridge';
 
+const EN_SHORT_PIECE_LABELS: Record<string, string> = {
+  cannon: 'Cannon',
+  chariot: 'Chariot',
+  horse: 'Horse',
+  pawn: 'Pawn',
+  elephant: 'Elephant',
+  advisor: 'Advisor',
+  general: 'General',
+};
+
 function pieceName(p: PieceInfo): string {
   if (getLang() !== 'en') return PIECE_LABELS[p.pieceType] ?? p.skillName;
-  if (p.pieceType === 'pawn') return 'Soldier';
-  return ITEM_DEFS[p.pieceType]?.nameEn ?? p.pieceType.charAt(0).toUpperCase() + p.pieceType.slice(1);
+  if (p.pieceType === 'pawn') return 'Pawn';
+  return EN_SHORT_PIECE_LABELS[p.pieceType]
+    ?? ITEM_DEFS[p.pieceType]?.nameEn
+    ?? p.pieceType.charAt(0).toUpperCase() + p.pieceType.slice(1);
 }
 
 export class HudController {
@@ -308,15 +320,21 @@ export class HudController {
     hand: PieceInfo[],
     selectedIndex: number,
   ): void {
+    const lang = getLang();
+    const langChanged = btn.dataset.lang !== lang;
+    btn.dataset.lang = lang;
     const label = pieceName(p);
     const iconHtml = `<span class="piece-text">${pieceIconTag(p.pieceType, PIECE_LABELS[p.pieceType] ?? '?')}</span>`;
+    const enLabelHtml = lang === 'en'
+      ? `<span class="hand-en-label" aria-hidden="true">${label}</span>`
+      : '';
     if (p.isPlaced) {
-      if (!btn.classList.contains('placed')) {
+      if (!btn.classList.contains('placed') || langChanged) {
         // hand → placed：补 order-num
         btn.classList.add('placed');
         btn.classList.remove('selected');
         btn.setAttribute('aria-label', t('hand.undoPlace', { name: label }));
-        btn.innerHTML = `${iconHtml}<span class="order-num">${p.placedIdx + 1}</span>`;
+        btn.innerHTML = `${iconHtml}<span class="order-num">${p.placedIdx + 1}</span>${enLabelHtml}`;
       } else {
         const orderNum = btn.querySelector('.order-num');
         if (orderNum) orderNum.textContent = String(p.placedIdx + 1);
@@ -326,7 +344,7 @@ export class HudController {
     } else {
       const wasPlaced = btn.classList.contains('placed');
       const hasPieceText = !!btn.querySelector('.piece-text');
-      if (wasPlaced || !hasPieceText) {
+      if (wasPlaced || !hasPieceText || langChanged) {
         // placed → hand（悔棋）或首次创建：重建为纯棋子内容
         btn.classList.remove('placed');
         // 左下角粮草成本角标（0 消耗棋子如英雄/龙棋不显示）+ 右上角攻击形态微标
@@ -334,7 +352,7 @@ export class HudController {
         const glyph = pieceDirGlyph(p.pieceType);
         const dirHtml = glyph ? `<span class="hand-dir-glyph" aria-hidden="true">${glyph}</span>` : '';
         const costHtml = cost > 0 ? `<span class="hand-cost">${cost}</span>` : '';
-        btn.innerHTML = `${iconHtml}${dirHtml}${costHtml}`;
+        btn.innerHTML = `${iconHtml}${dirHtml}${costHtml}${enLabelHtml}`;
       }
       const handIdx = hand.findIndex(h => h.id === p.id);
       btn.classList.toggle('selected', handIdx === selectedIndex);
