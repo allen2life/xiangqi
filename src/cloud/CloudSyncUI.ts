@@ -410,11 +410,11 @@ export class CloudSyncUI {
   /** 用已有口令绑定后立即拉取该身份的云端存档（昵称以云端为准） */
   private async downloadForKouling(kouling: string): Promise<void> {
     try {
-      const res = await downloadData({ hash: SaveManager.koulingToHash(kouling), kouling });
+      const res = await downloadData({ hash: SaveManager.koulingToHash(kouling), syncToken: SaveManager.deriveSyncToken(kouling) });
       if (res.code === 0 && res.data) {
         this.applyDownload(res.data);
         this.showToast(t('cs.downloadSuccess', { nickname: res.data.nickname, level: res.data.maxLevel, score: res.data.totalScore }));
-      } else if (res.errCode === 'download_no_data' || res.errCode === 'download_no_kouling_data') {
+      } else if (res.errCode === 'download_no_data' || res.errCode === 'download_no_kouling_data' || res.errCode === 'no_snapshot') {
         this.showToast(t('err.download_no_data'));
       } else {
         this.showToast(serverErrorMessage(res.errCode, 'cs.downloadFailed'));

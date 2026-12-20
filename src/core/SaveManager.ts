@@ -190,6 +190,7 @@ export type SaveSlot = 'campaign' | 'endless' | 'daily' | 'challenge' | 'practic
 
 interface HashData {
   hash: string;
+  syncToken?: string;
   nickname: string;
   invite_code?: string;
 }
@@ -303,6 +304,18 @@ export class SaveManager {
     return data?.hash ?? '';
   }
 
+  static getSyncToken(): string {
+    const data = this.readHash();
+    if (!data?.hash) return '';
+    if (data.syncToken && /^[0-9a-f]{64}$/i.test(data.syncToken)) {
+      return data.syncToken.toLowerCase();
+    }
+    const generated = this.generateHash();
+    data.syncToken = generated;
+    this.writeHash(data);
+    return generated;
+  }
+
   static getNickname(): string {
     const data = this.readHash();
     return data?.nickname ?? '';
@@ -322,17 +335,24 @@ export class SaveManager {
   static ensureGuestIdentity(): { hash: string; nickname: string } {
     const existing = this.readHash();
     if (existing && existing.hash) {
+      let dirty = false;
       if (!existing.nickname) {
         const isEn = typeof document !== 'undefined' && document.documentElement?.lang === 'en';
         existing.nickname = `${isEn ? 'Player' : '棋友'}${existing.hash.slice(0, 4).toUpperCase()}`;
-        this.writeHash(existing);
+        dirty = true;
       }
+      if (!existing.syncToken || !/^[0-9a-f]{64}$/i.test(existing.syncToken)) {
+        existing.syncToken = this.generateHash();
+        dirty = true;
+      }
+      if (dirty) this.writeHash(existing);
       return { hash: existing.hash, nickname: existing.nickname };
     }
     const hash = this.generateHash();
+    const syncToken = this.generateHash();
     const isEn = typeof document !== 'undefined' && document.documentElement?.lang === 'en';
     const nickname = (existing?.nickname?.trim()) || `${isEn ? 'Player' : '棋友'}${hash.slice(0, 4).toUpperCase()}`;
-    this.writeHash({ hash, nickname });
+    this.writeHash({ hash, syncToken, nickname });
     return { hash, nickname };
   }
 
@@ -342,8 +362,10 @@ export class SaveManager {
       throw new AppError('err.kouling_format');
     }
     const hash = this.koulingToHash(kouling);
+    const syncToken = this.deriveSyncToken(kouling);
     const data = this.readHash() || { hash: '', nickname: '' };
     data.hash = hash;
+    data.syncToken = syncToken;
     if (nickname !== undefined) data.nickname = nickname.trim();
     this.writeHash(data);
     return hash;
