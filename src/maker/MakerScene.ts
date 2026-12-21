@@ -8,7 +8,7 @@ import { IntersectionRenderer, type PreviewTargetMarker } from '../renderers/Int
 import { SkillEffectPlayer } from '../effects/SkillEffectPlayer';
 import { SHATTER_THEME } from '../effects/themes/ShatterTheme';
 import { CharacterShatterPool } from '../effects/CharacterShatterPool';
-import { AudioManager, PIECE_HIT_SOUNDS, getPentatonicRate } from '../audio/AudioManager';
+import { AudioManager, PIECE_HIT_SOUNDS, PIECE_LAUNCH_SOUNDS, getPentatonicRate } from '../audio/AudioManager';
 import { WasmTurnManager, type PieceObj } from '../wasm/WasmTurnManager';
 import { logicalToScreen, screenToLogical, screenToLogicalMagnetic, setBoardParams } from '../utils/coord';
 import { Layout } from '../ui/Layout';
@@ -148,6 +148,8 @@ export class MakerScene {
   }
 
   enterEdit(puzzle: PuzzleSpec): void {
+    AudioManager.getInstance().stop('victory');
+    AudioManager.getInstance().restoreBgm();
     this.stopAnimations();
     this.mode = 'edit';
     this.tm = null;
@@ -161,6 +163,8 @@ export class MakerScene {
   }
 
   enterBattle(mode: 'trial' | 'challenge', puzzle: PuzzleSpec): void {
+    AudioManager.getInstance().stop('victory');
+    AudioManager.getInstance().restoreBgm();
     this.stopAnimations();
     this.mode = mode;
     this.puzzle = puzzle;
@@ -546,9 +550,8 @@ export class MakerScene {
             audio.playBrush(st, step.playerPieceIndex === -1, step.enemyInterceptType ? 0.85 : getPentatonicRate(combo));
           },
           onLaunch: (idx) => {
-            const st = stepTypes[idx];
-            if (st === PieceType.CANNON) audio.play('cannonFire');
-            if (st === PieceType.CHARIOT) audio.play('hit-whoosh');
+            const launchSfx = PIECE_LAUNCH_SOUNDS[stepTypes[idx]];
+            if (launchSfx) audio.play(launchSfx);
           },
           onHit: (idx) => {
             const step = steps[idx];
@@ -610,6 +613,8 @@ export class MakerScene {
 
     if (won || lost) {
       if (won) AudioManager.getInstance().play('victory');
+      else AudioManager.getInstance().playDefeat();
+      AudioManager.getInstance().restoreBgm();
       const record: AuthorRecord = {
         stars: Math.max(1, Math.min(3, this.tm.totalStars || (won ? 3 : 1))),
         turns: Math.max(1, this.battleTurnsUsed),

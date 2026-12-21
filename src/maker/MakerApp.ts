@@ -155,7 +155,9 @@ export class MakerApp {
   private elModal = document.getElementById('maker-modal')!;
   private elToast = document.getElementById('maker-toast')!;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
-  private muted = false;
+  private muted = AudioManager.getInstance().getSfxVolume() <= 0 && AudioManager.getInstance().getBgmVolume() <= 0;
+  private prevSfxVol = AudioManager.getInstance().getSfxVolume() || 0.6;
+  private prevBgmVol = AudioManager.getInstance().getBgmVolume() || 0.2;
   private onExitToLobby?: () => void;
 
   constructor(app: Application, opts?: { onExitToLobby?: () => void }) {
@@ -469,8 +471,17 @@ export class MakerApp {
     this.elTop.querySelector('[data-act="sub-tweak"]')?.addEventListener('click', () => this.switchEditSubMode('tweak'));
     this.elTop.querySelector('[data-act="sub-free"]')?.addEventListener('click', () => this.switchEditSubMode('free'));
     this.elTop.querySelector('[data-act="toggle-sound"]')?.addEventListener('click', () => {
+      const audio = AudioManager.getInstance();
       this.muted = !this.muted;
-      AudioManager.getInstance().setSfxVolume(this.muted ? 0 : 1);
+      if (this.muted) {
+        if (audio.getSfxVolume() > 0) this.prevSfxVol = audio.getSfxVolume();
+        if (audio.getBgmVolume() > 0) this.prevBgmVol = audio.getBgmVolume();
+        audio.setSfxVolume(0);
+        audio.setBgmVolume(0);
+      } else {
+        audio.setSfxVolume(this.prevSfxVol || 0.6);
+        audio.setBgmVolume(this.prevBgmVol || 0.2);
+      }
       this.renderTopBar();
     });
     this.elTop.querySelector('[data-act="toggle-lang"]')?.addEventListener('click', () => {

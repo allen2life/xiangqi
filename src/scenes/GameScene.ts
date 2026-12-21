@@ -20,7 +20,7 @@ import { preloadPieceIcons } from '../renderers/PieceRenderer';
 import { renderNow } from '../utils/renderLoop';
 import { TurnStatsRecorder, installTurnStats } from '../utils/turnStats';
 // Platform state queried from C++ via engineBridge
-import { AudioManager, PIECE_HIT_SOUNDS, getPentatonicRate } from '../audio/AudioManager';
+import { AudioManager, PIECE_HIT_SOUNDS, PIECE_LAUNCH_SOUNDS, getPentatonicRate } from '../audio/AudioManager';
 import { t } from '../i18n';
 import { ENEMY_PIECE_CHARS } from '../i18n/strings';
 import { BoardRenderer } from '../renderers/BoardRenderer';
@@ -1950,8 +1950,8 @@ export class GameScene {
         audio.playBrush(types[i],step.playerPieceIndex===-1,step.enemyInterceptType ? 0.85 : getPentatonicRate(this.comboStep));
       },
       onLaunch: i => {
-        if (types[i]===PieceType.CANNON) audio.play('cannonFire');
-        if (types[i]===PieceType.CHARIOT) audio.play('hit-whoosh');
+        const launchSfx = PIECE_LAUNCH_SOUNDS[types[i]];
+        if (launchSfx) audio.play(launchSfx);
       },
       onHit: i => {
         const step=steps[i], type=types[i], final=i===lastKill;
@@ -2522,6 +2522,7 @@ export class GameScene {
     this.bankSouls();
     this.pendingResize=false;
     this.effectPlayer.destroy();
+    AudioManager.getInstance().stop('victory');
     AudioManager.getInstance().restoreBgm();
     document.querySelectorAll('.bonus-title-overlay').forEach(el=>el.remove());
     for (const t of this._flameTweens) t.kill();
