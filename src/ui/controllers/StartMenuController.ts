@@ -141,7 +141,10 @@ export class StartMenuController {
           </div>
         </div>
 
-        <button class="lobby-rules-btn" id="btn-seal-book">${t('start.dockSeal')} · ${star3Wins} ★★★</button>
+        <div class="lobby-sub-actions">
+          <button class="lobby-rules-btn" id="btn-seal-book">${t('start.dockSeal')} · ${star3Wins} ★★★</button>
+          <button class="lobby-rules-btn" id="btn-leaderboard">🏆 ${t('start.btnLeaderboard')}</button>
+        </div>
         <div class="debug-toggle hidden" id="debug-toggle">
           <label><input type="checkbox" id="chk-debug"> ${t('start.debugMode')}</label>
         </div>
@@ -194,6 +197,7 @@ export class StartMenuController {
     document.getElementById('lobby-settings')?.addEventListener('click', () => new SettingsController(this.ctx).showSettingsModal());
     document.getElementById('btn-level-select')!.addEventListener('click', () => this.showLevelSelect(onStart));
     document.getElementById('btn-seal-book')!.addEventListener('click', () => { this.ctx.host.onSealBookOpen?.(); });
+    document.getElementById('btn-leaderboard')?.addEventListener('click', () => { this.ctx.host.onLeaderboard?.(); });
     document.getElementById('lobby-profile-user')?.addEventListener('click', () => { this.ctx.host.onSealBookOpen?.(); });
 
     const showHelp = () => this.showHelpModal(rules);

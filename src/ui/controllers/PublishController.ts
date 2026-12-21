@@ -338,6 +338,18 @@ export class PublishController {
         this.ctx.state.sessionEarnedLoongSouls = 0;
         applyAuthoritativeInventory(res.data.inventory, res.data.balance_remaining);
         this.ctx.host.onBackpackItemsChanged?.(res.data.inventory.loong_soul ?? 0);
+        if (d.level > 0) {
+          void publishRank({
+            hash,
+            kouling,
+            nickname,
+            maxLevel: SaveManager.getMaxLevel(),
+            totalScore: d.finalScore,
+            scoreTime: Date.now(),
+            levelId: d.level,
+            levelStars: { [d.level]: d.stars.reduce((mask, achieved, i) => mask | (achieved ? (1 << i) : 0), 0) },
+          }).catch(() => {});
+        }
         this.ctx.host.onRunPublished?.();
 
         overlay.innerHTML = `

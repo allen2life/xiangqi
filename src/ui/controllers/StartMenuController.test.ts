@@ -244,7 +244,7 @@ describe('StartMenuController Chinese Classical Lobby', () => {
     expect(container.querySelector('#btn-level-select')).not.toBeNull();
 
     // Local achievements only
-    expect(container.querySelector('#btn-leaderboard')).toBeNull();
+    expect(container.querySelector('#btn-leaderboard')).not.toBeNull();
     expect(container.querySelector('#btn-seal-book')).not.toBeNull();
     expect(container.querySelector('#btn-daily-tasks')).toBeNull();
     expect(container.querySelector('#btn-cloud-sync')).toBeNull();

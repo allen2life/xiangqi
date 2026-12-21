@@ -40,9 +40,9 @@ export class LeaderboardController {
           <option value="main"${gameType === 'main' ? ' selected' : ''}>${t('lb.filterMain')}</option>
         </select>
         <select class="lb-filter-select" id="lb-filter-period">
-          <option value="total"${period === 'total' ? ' selected' : ''}>${t('lb.filterTotal')}</option>
-          <option value="week"${period === 'week' ? ' selected' : ''}>${t('lb.filterWeek')}</option>
-          <option value="month"${period === 'month' ? ' selected' : ''}>${t('lb.filterMonth')}</option>
+          <option value="all"${period === 'all' ? ' selected' : ''}>${t('lb.filterTotal')}</option>
+          <option value="daily"${period === 'daily' ? ' selected' : ''}>${t('lb.filterDaily')}</option>
+          <option value="weekly"${period === 'weekly' ? ' selected' : ''}>${t('lb.filterWeek')}</option>
         </select>
         <input class="lb-level-input${currentTab === 'level' ? '' : ' hidden'}" id="lb-level-input" type="number" min="1" max="999" value="${currentLevel}" placeholder="${t('lb.filterMain')}">
         <button class="lb-level-btn${currentTab === 'level' ? '' : ' hidden'}" id="btn-lb-level-go">Go</button>
@@ -67,7 +67,7 @@ export class LeaderboardController {
     } else {
       html += '<table class="cs-rank-table"><thead><tr><th>#</th><th>Name</th><th>Score</th><th></th></tr></thead><tbody>';
       entries.forEach(entry => {
-        const isMe = entry.userHash === myHash;
+        const isMe = Boolean(myHash && entry.userHash?.toLowerCase() === myHash.toLowerCase());
         const cls = (entry.rank <= 3 ? ` rank-top${entry.rank}` : '') + (isMe ? ' rank-me' : '');
         const medal = entry.rank === 1 ? '🥇' : entry.rank === 2 ? '🥈' : entry.rank === 3 ? '🥉' : '';
         const canChallenge = entry.defenseLevel > 0;

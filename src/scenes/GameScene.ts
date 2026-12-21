@@ -21,6 +21,7 @@ import { renderNow } from '../utils/renderLoop';
 import { TurnStatsRecorder, installTurnStats } from '../utils/turnStats';
 // Platform state queried from C++ via engineBridge
 import { AudioManager, PIECE_HIT_SOUNDS, PIECE_LAUNCH_SOUNDS, getPentatonicRate } from '../audio/AudioManager';
+import { queryRank } from '../cloud/api';
 import { t } from '../i18n';
 import { ENEMY_PIECE_CHARS } from '../i18n/strings';
 import { BoardRenderer } from '../renderers/BoardRenderer';
@@ -89,6 +90,11 @@ export class GameScene {
   private lastVictoryCallout = '';
   /** 最近一次结算数据（用于分享回放） */
   private lastSettlementData: SettlementData | null = null;
+  private lbTab: 'total' | 'level' = 'total';
+  private lbLevel = 1;
+  private lbPeriod: 'all' | 'daily' | 'weekly' = 'all';
+  private lbGameType = 'main';
+  private lbReqSeq = 0;
   /** 是否为闯关模式（true=加载 JSON 手工布局, false=无尽程序生成） */
   private campaignMode = true;
   /** V1-015/V1-016: Replay/challenge seed (undefined = normal deterministic seed) */
@@ -264,6 +270,39 @@ export class GameScene {
     this.ui.onMakerOpen = cb;
   }
 
+  private async openLeaderboard(
+    tab: 'total' | 'level',
+    level: number,
+    period: 'all' | 'daily' | 'weekly',
+    gameType = this.lbGameType,
+  ): Promise<void> {
+    this.lbTab = tab;
+    this.lbLevel = Math.max(1, level || 1);
+    this.lbPeriod = period;
+    this.lbGameType = gameType;
+    const seq = ++this.lbReqSeq;
+    const qLevel = tab === 'level' ? this.lbLevel : 0;
+
+    this.ui.showLeaderboard([], null, 0, tab, this.lbLevel, gameType, period, true);
+    const res = await queryRank(gameType, qLevel, period, SaveManager.getHash() || undefined);
+    if (seq !== this.lbReqSeq) return;
+    if (res.code !== 0 || !res.data) {
+      this.ui.showToast(t('err.rank_unavailable'), 2200);
+      this.ui.showLeaderboard([], null, 0, tab, this.lbLevel, gameType, period, false);
+      return;
+    }
+    this.ui.showLeaderboard(
+      res.data.list,
+      res.data.userRank ?? null,
+      res.data.nextSortAt,
+      tab,
+      this.lbLevel,
+      gameType,
+      period,
+      false,
+    );
+  }
+
   hideLobby(): void {
     this.ui.hideStartMenu();
   }
@@ -280,6 +319,18 @@ export class GameScene {
     engineBridge.platformInit(SaveManager.getHash(), '1');
     this.lastSettlementData = null;
     this.ui.onDailyChallenge = () => this.openRun(10, false, undefined, getTodayDateStr());
+    this.ui.onLeaderboard = () => { void this.openLeaderboard('total', Math.max(1, this.currentLevel), 'all'); };
+    this.ui.onLeaderboardCurrentLevel = () => { void this.openLeaderboard('level', Math.max(1, this.currentLevel), 'all'); };
+    this.ui.onLeaderboardTabChange = (tab) => { void this.openLeaderboard(tab, this.lbLevel, this.lbPeriod); };
+    this.ui.onLeaderboardLevelChange = (level) => { void this.openLeaderboard('level', level, this.lbPeriod); };
+    this.ui.onLeaderboardFilterChange = (gt, period) => {
+      const p: 'all' | 'daily' | 'weekly' = period === 'daily' || period === 'weekly' ? period : 'all';
+      void this.openLeaderboard(this.lbTab, this.lbLevel, p, gt);
+    };
+    this.ui.onLeaderboardPublish = () => {
+      if (this.lastSettlementData) this.ui.showPublishPanel();
+      else this.ui.showPublishHint();
+    };
     this.ui.onCopyChallengeLink = () => this.shareRun(false);
     this.ui.onShareInvite = () => this.shareRun(true);
     this.ui.onBackpackOpen = () => {
