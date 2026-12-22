@@ -458,7 +458,7 @@ export class GameScene {
         this.turnManager = restored;
         this.ui.setPendingItemUsage(this.turnManager.pendingItemUsage.pendingUsage);
         this.intersectionRenderer.renderAllIntersections(this.turnManager.board.cols, this.turnManager.board.rows);
-        this.intersectionRenderer.showForbiddenZones(this.turnManager.forbiddenZone.getAllZonePoints());
+        this.intersectionRenderer.showForbiddenZones([]);
         this.refreshUI();
         this.ui.showToast(t('toast.undoDone'), 1.5);
         return true;
@@ -654,7 +654,7 @@ export class GameScene {
     this.ui.setSessionEarnedLoongSouls(this.getUnsettledLoongSoulCount());
     this.loongLamp.setCount(this.getDisplayedLoongSoulCount());
     this.pieceRenderer.renderAll([...this.turnManager.enemyUnits, ...this.turnManager.hand]);
-    this.intersectionRenderer.showForbiddenZones(this.turnManager.forbiddenZone.getAllZonePoints());
+    this.intersectionRenderer.showForbiddenZones([]);
     this.refreshUI();
     const scene = this.effectPlayer;
     // If restored game is already won/lost, show settlement immediately
@@ -815,7 +815,7 @@ export class GameScene {
     const selectedPiece = this.turnManager.phase === GamePhase.PLACE_PIECE && this.turnManager.selectedHandIndex >= 0
       ? this.turnManager.hand[this.turnManager.selectedHandIndex]
       : undefined;
-    const formationInspect = engineBridge.formationPar && (selectedPiece || this.turnManager.placed.length > 0)
+    const formationInspect = (selectedPiece || this.turnManager.placed.length > 0)
       ? this.turnManager.inspectFormation(selectedPiece?.pieceType)
       : null;
     this.baseFormationInspect = formationInspect;
@@ -847,11 +847,7 @@ export class GameScene {
     } else {
       this.applyFormationBadges([], []);
     }
-    if (!engineBridge.formationPar && !this.turnManager.unsealed) {
-      this.intersectionRenderer.showForbiddenZones(this.turnManager.forbiddenZone.getAllZonePoints());
-    } else {
-      this.intersectionRenderer.showForbiddenZones([]);
-    }
+    this.intersectionRenderer.showForbiddenZones([]);
     this.ui.setConfirmVisible(this.turnManager.canConfirm());
     this.ui.setDebugMode(this.debugMode, () => {
       this.ui.showDebugModal(this.turnManager.hand.map(p => p.pieceType as PieceType), (types) => {
@@ -1177,7 +1173,6 @@ export class GameScene {
   }
 
   private restoreBaseFormationBadges(): void {
-    if (!engineBridge.formationPar) return;
     if (this.baseFormationInspect) {
       this.applyFormationBadges(this.baseFormationInspect.intercepts, this.baseFormationInspect.exhausted);
     } else {
@@ -1264,7 +1259,7 @@ export class GameScene {
     this.intersectionRenderer.showSkillRange(range);
     const paths = (hits:ReturnType<typeof engineBridge.formationPreview>) => {
       this.intersectionRenderer.showRoutes({col,row},piece.pieceType,range,hits,engineBridge.getBoardSize(),
-        p=>this.pieceRenderer.getContainerAt(p.col,p.row)?.label as PieceType|undefined,!!engineBridge.formationPar);
+        p=>this.pieceRenderer.getContainerAt(p.col,p.row)?.label as PieceType|undefined,true);
       const badges:Container[]=[];
       for (const p of this.turnManager.placed) {
         const badge = this.pieceRenderer.getContainer(p.id)?.getChildByLabel('order-badge');
@@ -1272,159 +1267,78 @@ export class GameScene {
       }
       this.intersectionRenderer.setAim(previewKey,getPieceIconTexture(piece.pieceType,true),{col,row},badges);
     };
-    if (engineBridge.formationPar) {
-      const inspect = this.turnManager.inspectFormation(piece.pieceType, col, row);
-      this.applyFormationBadges(inspect.intercepts, inspect.exhausted);
-      const hits = inspect.hits;
-      const selfIntercept = inspect.intercepts.find(i => i.col === col && i.row === row);
-      const allyIntercepts = inspect.intercepts.filter(i => !(i.col === col && i.row === row));
-      const markers: PreviewTargetMarker[] = hits.map(p => ({ col: p.col, row: p.row, kind: 'kill' }));
-      const general = this.turnManager.enemyUnits.find(u => u.alive && u.pieceType === PieceType.GENERAL);
-      const wins = !selfIntercept && hits.some(p => general?.position?.col === p.col && general.position.row === p.row);
-      const remainingGuardPositions = this.turnManager.enemyUnits
-        .filter(u => this.isRoyalGuardUnit(u) && u.position && !hits.some(h => h.col === u.position!.col && h.row === u.position!.row))
-        .map(u => u.position!);
-      const shieldedGeneralHit = !wins && !!general?.position
-        && remainingGuardPositions.length > 0
-        && range.some(p => p.col === general.position!.col && p.row === general.position!.row);
-      if (shieldedGeneralHit && general?.position) {
-        markers.push({ col: general.position.col, row: general.position.row, kind: 'shield' });
+    const inspect = this.turnManager.inspectFormation(piece.pieceType, col, row);
+    this.applyFormationBadges(inspect.intercepts, inspect.exhausted);
+    const hits = inspect.hits;
+    const selfIntercept = inspect.intercepts.find(i => i.col === col && i.row === row);
+    const allyIntercepts = inspect.intercepts.filter(i => !(i.col === col && i.row === row));
+    const markers: PreviewTargetMarker[] = hits.map(p => ({ col: p.col, row: p.row, kind: 'kill' }));
+    const general = this.turnManager.enemyUnits.find(u => u.alive && u.pieceType === PieceType.GENERAL);
+    const wins = !selfIntercept && hits.some(p => general?.position?.col === p.col && general.position.row === p.row);
+    const remainingGuardPositions = this.turnManager.enemyUnits
+      .filter(u => this.isRoyalGuardUnit(u) && u.position && !hits.some(h => h.col === u.position!.col && h.row === u.position!.row))
+      .map(u => u.position!);
+    const shieldedGeneralHit = !wins && !!general?.position
+      && remainingGuardPositions.length > 0
+      && range.some(p => p.col === general.position!.col && p.row === general.position!.row);
+    if (shieldedGeneralHit && general?.position) {
+      markers.push({ col: general.position.col, row: general.position.row, kind: 'shield' });
+    }
+    let allies = 0;
+    if (!selfIntercept) {
+      for (const p of range) {
+        const ally = this.turnManager.boardPieces.find(
+          u => u.alive && u.position?.col === p.col && u.position?.row === p.row && u.pieceType !== PieceType.GENERAL
+        );
+        if (ally) {
+          allies++;
+          markers.push({ col: p.col, row: p.row, kind: 'ally' });
+        }
       }
-      const attackerChar = selfIntercept
-        ? (ENEMY_PIECE_CHARS[selfIntercept.attackerType] || PIECE_LABELS[selfIntercept.attackerType] || '')
-        : '';
-      const loss = allyIntercepts.length;
-      const summary = selfIntercept
-        ? t('formation.intercepted', { piece: attackerChar })
-        : loss > 0
-          ? (wins ? t('formation.finishWithLoss', { loss })
-            : hits.length ? t('formation.previewWithLoss', { n: hits.length, loss })
-            : t('formation.allyIntercepted', { n: loss }))
-          : wins ? t('formation.finish')
-          : hits.length ? t('formation.preview', { n: hits.length, pieces: new Set(hits.map(p => p.step)).size })
-          : shieldedGeneralHit ? t('preview.shieldBlocked')
-          : t('formation.setup');
-      const badgeColor = selfIntercept
-        ? CONFIG.COLORS.THREAT_LINE
-        : loss > 0
-          ? 0xff9f43
+    }
+    const attackerChar = selfIntercept
+      ? (ENEMY_PIECE_CHARS[selfIntercept.attackerType] || PIECE_LABELS[selfIntercept.attackerType] || '')
+      : '';
+    const loss = allyIntercepts.length;
+    const baseSummary = selfIntercept
+      ? t('formation.intercepted', { piece: attackerChar })
+      : loss > 0
+        ? (wins ? t('formation.finishWithLoss', { loss })
+          : hits.length ? t('formation.previewWithLoss', { n: hits.length, loss })
+          : t('formation.allyIntercepted', { n: loss }))
+        : wins ? t('formation.finish')
+        : hits.length ? t('formation.preview', { n: hits.length, pieces: new Set(hits.map(p => p.step)).size })
+        : shieldedGeneralHit ? t('preview.shieldBlocked')
+        : allies > 0 ? t('preview.allyRisk', { n: allies })
+        : t('formation.setup');
+    const summary = !selfIntercept && allies > 0 && (hits.length > 0 || loss > 0)
+      ? `${baseSummary} · ${t('preview.allyRisk', { n: allies })}`
+      : baseSummary;
+    const badgeColor = selfIntercept
+      ? CONFIG.COLORS.THREAT_LINE
+      : loss > 0
+        ? 0xff9f43
+        : allies > 0
+          ? 0xff6b35
           : hits.length
             ? 0xffd700
             : shieldedGeneralHit
               ? 0x00d2d3
               : 0x8de8dc;
-      this.intersectionRenderer.showPreviewMarkers(col, row, markers, summary, badgeColor);
-      if (shieldedGeneralHit && general?.position) {
-        this.intersectionRenderer.showShieldTethers(general.position, remainingGuardPositions);
-      }
-      paths(hits);
-      if (inspect.intercepts.length > 0) {
-        this.intersectionRenderer.showThreatSources(
-          inspect.intercepts,
-          p => (p.col === col && p.row === row
-            ? piece.pieceType
-            : this.pieceRenderer.getContainerAt(p.col, p.row)?.label as PieceType | undefined),
-          hits,
-        );
-      }
-      return;
-    }
-
-    // 推演先序已放置棋子的击杀，实时反映“第1步破盾 -> 第2步斩首”
-    let remainingGuards = this.turnManager.enemyUnits.filter(u => this.isRoyalGuardUnit(u)).length;
-    const preKilledIds = new Set<string>();
-    for (const prev of this.turnManager.placed) {
-      if (!prev.position) continue;
-      const pWasm = TS_PIECE_TO_WASM[prev.pieceType as PieceType] ?? WasmPieceType.PAWN;
-      const pSpec = engineBridge.getUnitSpec(pWasm);
-      if (!pSpec) continue;
-      const pRange = prev.skill.getAttackRange(prev.position);
-      for (const pt of pRange) {
-        const target = this.turnManager.enemyUnits.find(
-          u => u.alive && !preKilledIds.has(u.id) && u.position?.col === pt.col && u.position?.row === pt.row
-        );
-        if (!target) continue;
-        const tWasm = target.isStatue ? WasmPieceType.STATUE : target.isCity ? WasmPieceType.CITY : (TS_PIECE_TO_WASM[target.pieceType as PieceType] ?? WasmPieceType.PAWN);
-        const tSpec = engineBridge.getUnitSpec(tWasm);
-        const guardBlocked = target.pieceType === PieceType.GENERAL && remainingGuards > 0;
-        if (!guardBlocked && tSpec && pSpec.attack >= tSpec.defense) {
-          preKilledIds.add(target.id);
-          if (this.isRoyalGuardUnit(target)) remainingGuards = Math.max(0, remainingGuards - 1);
-        }
-      }
-    }
-
-    const attackerWasm = TS_PIECE_TO_WASM[piece.pieceType as PieceType] ?? WasmPieceType.PAWN;
-    const attackerSpec = engineBridge.getUnitSpec(attackerWasm);
-
-    const markers: PreviewTargetMarker[] = [];
-    let kills = 0;
-    let shields = 0;
-    let allies = 0;
-    let willDecapitate = false;
-    let shieldedGeneralPos: { col: number; row: number } | null = null;
-
-    for (const p of range) {
-      const enemy = this.turnManager.enemyUnits.find(
-        u => u.alive && !preKilledIds.has(u.id) && u.position?.col === p.col && u.position?.row === p.row
-      );
-      if (enemy) {
-        const targetWasm = enemy.isStatue
-          ? WasmPieceType.STATUE
-          : enemy.isCity
-            ? WasmPieceType.CITY
-            : (TS_PIECE_TO_WASM[enemy.pieceType as PieceType] ?? WasmPieceType.PAWN);
-        const targetSpec = engineBridge.getUnitSpec(targetWasm);
-        const blockedByGuard = enemy.pieceType === PieceType.GENERAL && remainingGuards > 0;
-        const canKill = !blockedByGuard && !!attackerSpec && !!targetSpec && attackerSpec.attack >= targetSpec.defense;
-        if (canKill) {
-          kills++;
-          if (enemy.pieceType === PieceType.GENERAL) willDecapitate = true;
-          markers.push({ col: p.col, row: p.row, kind: 'kill' });
-        } else {
-          shields++;
-          if (blockedByGuard) shieldedGeneralPos = { col: p.col, row: p.row };
-          markers.push({ col: p.col, row: p.row, kind: 'shield' });
-        }
-      }
-
-      const ally = this.turnManager.boardPieces.find(
-        u => u.alive && u.position?.col === p.col && u.position?.row === p.row && u.pieceType !== PieceType.GENERAL
-      );
-      if (ally) {
-        allies++;
-        markers.push({ col: p.col, row: p.row, kind: 'ally' });
-      }
-    }
-
-    let summary = '';
-    let badgeColor = 0xffd700;
-    if (willDecapitate) {
-      summary = t('preview.decapitate');
-      badgeColor = 0xffd700;
-    } else if (kills > 0 && allies > 0) {
-      summary = `${t('preview.kills', { n: kills })} · ${t('preview.allyRisk', { n: allies })}`;
-      badgeColor = 0xff6b35;
-    } else if (kills > 0) {
-      const mult = kills >= 2 ? ` ×${(1 + 0.1 * kills).toFixed(1)}` : '';
-      summary = `${t('preview.kills', { n: kills })}${mult}`;
-      badgeColor = kills >= 3 ? 0xffd700 : 0xff4757;
-    } else if (allies > 0) {
-      summary = t('preview.allyRisk', { n: allies });
-      badgeColor = 0xff6b35;
-    } else if (shields > 0) {
-      summary = shieldedGeneralPos ? t('preview.shieldBlocked') : t('preview.immune');
-      badgeColor = 0x00d2d3;
-    }
-
     this.intersectionRenderer.showPreviewMarkers(col, row, markers, summary, badgeColor);
-    if (shieldedGeneralPos) {
-      const aliveGuardPositions = this.turnManager.enemyUnits
-        .filter(u => this.isRoyalGuardUnit(u) && !preKilledIds.has(u.id) && u.position)
-        .map(u => u.position!);
-      this.intersectionRenderer.showShieldTethers(shieldedGeneralPos, aliveGuardPositions);
+    if (shieldedGeneralHit && general?.position) {
+      this.intersectionRenderer.showShieldTethers(general.position, remainingGuardPositions);
     }
-    paths([]);
+    paths(hits);
+    if (inspect.intercepts.length > 0) {
+      this.intersectionRenderer.showThreatSources(
+        inspect.intercepts,
+        p => (p.col === col && p.row === row
+          ? piece.pieceType
+          : this.pieceRenderer.getContainerAt(p.col, p.row)?.label as PieceType | undefined),
+        hits,
+      );
+    }
   }
 
   private clearEnemyInspect(): void {
@@ -1909,11 +1823,7 @@ export class GameScene {
       this.perKillScore.clear();
       // 恢复 BGM（终局击杀高潮可能已压低）
       AudioManager.getInstance().restoreBgm();
-      if (!engineBridge.formationPar && !this.turnManager.unsealed) {
-        this.intersectionRenderer.showForbiddenZones(this.turnManager.forbiddenZone.getAllZonePoints());
-      } else {
-        this.intersectionRenderer.showForbiddenZones([]);
-      }
+      this.intersectionRenderer.showForbiddenZones([]);
       if (this.pendingResize) this.onResize(); else this.refreshUI();
       this.saveCheckpoint();
       if (!this.preserveIncompatibleSave && this.turnManager.gameResult === GameResult.NONE) {
@@ -2025,7 +1935,7 @@ export class GameScene {
         } else if (generals[i]) {
           this.lastVictoryCallout=t('bonusKingslayer');
           this.showTitleDirectly('bonus_kingslayer',1500,850);
-        } else if (kill && engineBridge.formationPar && steps.slice(0,i).some(prev=>
+        } else if (kill && steps.slice(0,i).some(prev=>
             prev.playerPieceIndex>=0 && prev.playerPieceIndex>step.playerPieceIndex && prev.targets.some(p=>p.eid))) {
           this.lastVictoryCallout=t('formation.relay');
           this.showTitleDirectly('formation.relay',-1,650);
