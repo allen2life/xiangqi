@@ -165,6 +165,19 @@ export class SkillEffectPlayer {
         group.addChild(obj);
         return obj;
       };
+      const makeRadical = (k:string,id:number,tint=color) => {
+        const tex = this.pool?.getRadicals(k)?.[id]?.texture;
+        const obj = tex ? this.sprites.pop() ?? new Sprite(tex) : new Text({text:letters[base]??'龍',
+          style:{fontFamily:'KaiTi,serif',fontSize:48,fontWeight:'bold'}});
+        if (tex && obj instanceof Sprite) {
+          obj.texture=tex;
+          leased.push(obj);
+        }
+        obj.anchor.set(.5);
+        obj.tint = tint;
+        group.addChild(obj);
+        return obj;
+      };
       const pose = (obj:Sprite|Text,x:number,y:number,s:number,a:number,rot=0,sy=s) => {
         obj.visible = a>0;
         if (!obj.visible) return;
@@ -195,7 +208,7 @@ export class SkillEffectPlayer {
       const lift = make(key,undefined,enemyIntercept ? CONFIG.COLORS.THREAT_LINE : white);
       const originPulse = enemyIntercept ? ring(size*.56,CONFIG.COLORS.THREAT_LINE,2.4) : null;
       if (originPulse) originPulse.position.set(src.x,src.y);
-      const split = !small && parts && this.pool?.getMask(key)
+      const split = meeting && !small && parts && this.pool?.getMask(key)
         ? parts.map((_,i)=>make(key,i,color)) : [];
       const previous = steps[index-1];
       const opened = previous?.targets.find(p=>targets.some(t=>{
@@ -219,43 +232,28 @@ export class SkillEffectPlayer {
       const paths = targets.map((target,i)=>{
         const dst = screen(target), dx=dst.x-src.x, dy=dst.y-src.y;
         const length = Math.hypot(dx,dy) || 1, angle = Math.atan2(dy,dx);
+        const ux = dx / length, uy = dy / length;
         const resisted = step.resisted?.includes(target);
         const victim = remember(at(target));
         const enemyType = victim?.label as P;
         const ally = 'aid' in target && target.aid;
         const victimKey = (ally ? this.pool?.getPlayerKey(enemyType) : this.pool?.getEnemyKey(enemyType)) ?? '';
         const obstacle = enemyType===P.CITY || enemyType===P.STATUE;
-        const slash = base===P.CHARIOT || base===P.ADVISOR;
-        const upright = Math.abs(dx)<Math.abs(dy);
-        let ids:number[] = [];
-        switch(base) {
-          case P.CHARIOT: ids=[upright ? 6 : dx<0 ? 0 : 5]; break;
-          case P.ADVISOR: ids=[dx*dy>0 ? 2 : 3]; break;
-          // Fire the whole character. Only impact sparks use the 火 strokes.
-          case P.CANNON: break;
-          case P.PAWN: if (dx && !hero) ids=[dx<0?5:6]; else if (targets.length>1 || hero) ids=[0,1,2,3,4]; break;
-          case P.GENERAL: if (!meeting) ids=upright ? [4,6] : [2,3]; break;
-          case P.HORSE: if (targets.length>2) ids=[0,1,2,3,4,5,6+i%4]; break;
-          case P.LOONG_PIECE: case P.LOONG_FLAME: ids=parts?.map((_,j)=>j) ?? []; break;
-        }
-        // One projectile travels to the farthest contact. Earlier targets still
-        // get their own impact as the projectile passes through them.
+        // One whole-character projectile travels to the farthest contact. Earlier targets
+        // still get their own radical shatter as the projectile passes through them.
         const end = base === P.CANNON ? lastOnRay(step.origin, target, targets) : undefined;
         const pierced = end && !same(end, target);
         const contactTime = pierced && !small
           ? cast + flight * length / Math.hypot(screen(end).x - src.x, screen(end).y - src.y)
           : hit;
-        if (!this.pool?.getMask(key) || small) ids=[];
-        const shots = pierced ? [] : ids.length ? ids.map(j=>make(key,j)) : [make(key)];
-        const shadow = pierced ? null : make(key,ids.length===1 ? ids[0] : undefined,pigment===ink ? gold : ink);
-        const brushShadow = ids.length>1 && !dragon && !lean ? ids.map(j=>make(key,j,pigment===ink?white:ink)) : [];
-        for (const shot of shots) group.setChildIndex(shot,group.children.length-1);
+        const shot = pierced ? null : make(key);
+        const shadow = pierced ? null : make(key,undefined,pigment===ink ? gold : ink);
+        if (shot) group.setChildIndex(shot,group.children.length-1);
         const cannon = base===P.CANNON && !small && !pierced;
         const edge = cannon ? make(key,undefined,color===ink ? gold : ink) : null;
-        if (edge) group.setChildIndex(edge,group.getChildIndex(shots[0]));
-        const trail = !small && !pierced && !cannon && (rich || hero || rank>=2) ? make(key,ids.length===1 ? ids[0] : undefined,hero ? primary : accent) : null;
-        const sparks = !lean && parts && (base===P.HORSE || base===P.CANNON || hero)
-          ? (base===P.HORSE ? [6,7,8,9] : [0,1,2,3]).map(j=>make(key,j,white)) : [];
+        if (edge && shot) group.setChildIndex(edge,group.getChildIndex(shot));
+        const trail = !small && !pierced && !cannon && (rich || hero || rank>=2 || base===P.CHARIOT || base===P.ADVISOR)
+          ? make(key,undefined,hero ? primary : accent) : null;
         const axis = meeting && !small && this.pool?.getMask(key) && target===general ? make(key,6,gold) : null;
         const king = axis ? make(victimKey,undefined,white) : null;
         if (axis) group.setChildIndex(axis,shade ? 1 : 0);
@@ -277,17 +275,14 @@ export class SkillEffectPlayer {
           for (let j=-1;j<=1;j++) cracks.moveTo(-size*.45,0).lineTo(-size*.13,j*size*.09)
             .lineTo(0,-j*size*.07).lineTo(size*.4,j*size*.32).stroke({color:ink,width:2});
         }
-        const plane = base===P.ADVISOR ? (dx*dy>0 ? 2 : 3) : upright ? 1 : 0;
-        const halves = slash && !small && !resisted ? this.pool?.getHalves(victimKey,plane)?.map(tex=>{
-          const half=group.addChild(new Sprite(tex));
-          half.anchor.set(.5);
-          return half;
-        }) : undefined;
-        const shards = resisted || small ? [] : (this.pool?.getStrokes(victimKey)??[]).map((s,j)=>({
-          obj:make(victimKey,j,enemyIntercept ? CONFIG.COLORS.THREAT_LINE : primary), x:(s.centroid.x-32)/64, y:(s.centroid.y-32)/64,
+        // Victim explodes into 2-4 recognizable Chinese radical/structural blocks.
+        const shards = resisted || small ? [] : (this.pool?.getRadicals(victimKey)??[]).map((s,j)=>({
+          obj:makeRadical(victimKey,j,enemyIntercept ? CONFIG.COLORS.THREAT_LINE : primary),
+          x:(s.centroid.x-32)/64,
+          y:(s.centroid.y-32)/64,
         }));
-        const chips = !lean && !resisted ? Array.from({length:obstacle?9:rich?5:2},(_,j)=>
-          group.addChild(new Graphics().poly([0,0,cell*(obstacle?.2:.09),-2,3,cell*(obstacle?.14:.06)])
+        const chips = !lean && !resisted ? Array.from({length:obstacle?6:rich?3:0},(_,j)=>
+          group.addChild(new Graphics().poly([0,0,cell*(obstacle?.18:.08),-2,3,cell*(obstacle?.13:.05)])
             .fill(obstacle ? (j%2?0x857769:0xcbb69c) : j%2?secondary:accent))) : [];
         const legX = src.x+(Math.abs(target.col-step.origin.col)===2?dx/2:0);
         const legY = src.y+(Math.abs(target.row-step.origin.row)===2?dy/2:0);
@@ -295,15 +290,14 @@ export class SkillEffectPlayer {
         if (bridge) platforms.set(bridge,initialY);
         const stagger = base===P.HORSE && targets.length>2 ? Math.floor(i/2)*.045 : 0;
         const heavy = base===P.ELEPHANT || base===P.HORSE;
-        const centre = ids.length===1 && parts ? parts[ids[0]]?.centroid : null;
-        const turn = slash && !small ? angle-(ids[0]===6 || (base===P.ADVISOR && ids[0]===3)?Math.PI/2:0) : 0;
-        const rotation = turn>Math.PI/2 ? turn-Math.PI : turn< -Math.PI/2 ? turn+Math.PI : turn;
         return (time:number) => {
           const t = clamp(((time-cast)/flight-stagger)/(1-stagger));
           const elapsed = time-contactTime;
           const impact = clamp(elapsed/tail);
-          const scatter = clamp((impact-(meeting?.11:.19))/(meeting?.5:.81));
-          const fade = (small ? out(t) : out(t*5))*(1-clamp(impact*3));
+          const scatter = clamp((impact-(meeting?.09:.11))/(meeting?.62:.89));
+          const recoil = elapsed>=0 && !resisted ? clamp(impact/.34) : 0;
+          const flightFade = small ? out(t) : out(t*5);
+          const fade = flightFade * (resisted ? (1-clamp(impact*2.5)) : elapsed>=0 ? (1-recoil) : 1);
           const bridgePulse = Math.max(0,1-Math.abs(t-fraction)*screenStep*.95);
           if (bridge && !bridge.destroyed && !small) bridge.y=initialY+bridgePulse*cell*.055;
           if (marker) {
@@ -316,105 +310,112 @@ export class SkillEffectPlayer {
             pose(axis,src.x+dx*a*.5,src.y+dy*a*.5,1.1,a*(1-clamp(impact*3)),angle-Math.PI/2,a*length/(size*.6));
             pose(king,dst.x,dst.y,1+.22*a,out((time-.15)/.15)*(1-clamp(impact*3)));
           }
-          if (!shadow || time<cast) {
-            shots.forEach(s=>s.alpha=0);
-            brushShadow.forEach(s=>s.alpha=0);
+          if (!shot || !shadow || time<cast) {
+            if (shot) shot.alpha=0;
             if (shadow) shadow.alpha=0;
             if (edge) edge.alpha=0;
             if (trail) trail.alpha=0;
           } else {
             let x=src.x+dx*t, y=src.y+dy*t;
-            let scale=meeting?1.72:targets.length>4?.78:hero?1.32:1.13;
+            let scale=meeting?1.72:targets.length>4?.86:hero?1.32:1.14;
             let sy=scale, rot=0;
             if (small) { x=dst.x; y=dst.y; scale=sy=1; }
-            else if (slash && ids.length) {
-              const reach = out(t)*length;
-              rot=rotation*out(t*2);
-              const verticalStroke = ids[0]===6 || base===P.ADVISOR && ids[0]===3;
-              const stretch = (.43*size+reach)/(size*(base===P.ADVISOR?.43:.63));
-              scale=verticalStroke ? 1.55 : stretch;
-              sy=verticalStroke ? stretch : 1.55;
-              x=src.x+dx*out(t)*.5; y=src.y+dy*out(t)*.5;
+            else if (base===P.CHARIOT) {
+              const p = out(t);
+              x = src.x + dx*p; y = src.y + dy*p;
+              const surge = Math.sin(Math.PI*p);
+              const upright = Math.abs(dx) < Math.abs(dy);
+              scale *= (1 + .22*surge) * (upright ? .94 : 1.12);
+              sy *= (1 + .22*surge) * (upright ? 1.12 : .94);
+            } else if (base===P.ADVISOR) {
+              const p = out(t);
+              x = src.x + dx*p; y = src.y + dy*p;
+              const surge = Math.sin(Math.PI*p);
+              scale = sy = scale * (1 + .18*surge);
+              rot = .16 * Math.sign(dx || 1) * surge;
             } else if (base===P.CANNON) {
               const h = Math.sin(Math.PI*.5*(t<fraction ? t/fraction : (1-t)/(1-fraction)));
               const lift = cell*h;
               pose(shadow,x+.27*lift,y+.42*lift,cell*(.62-.09*h)/size,fade*(.65-.16*h));
               y-=.15*lift;
-              scale=cell*(.72+.48*h)/size;
-              sy=scale*(1-.09*h);
+              scale=cell*(.78+.48*h)/size;
+              sy=scale*(1-.08*h);
             } else if (base===P.HORSE) {
               const jump = Math.sin(Math.PI*t);
               const stride = clamp((t-.30)/.62);
               x=mix(src.x,legX,out(t/.57))+stride*(dst.x-legX);
               y=mix(src.y,legY,out(t/.57))+stride*(dst.y-legY)-jump*cell*.58;
-              scale*=1+.36*jump; sy=scale*(1+.15*jump);
-              rot=.12*Math.sign(dx)*jump;
+              scale*=1+.36*jump; sy=scale*(1+.14*jump);
+              rot=.14*Math.sign(dx || 1)*jump;
             } else if (base===P.ELEPHANT) {
-              y-=cell*.56*Math.sin(Math.PI*t);
-              scale=sy=(hero?1.6:1.25)+.55*Math.sin(Math.PI*t);
+              const arc = Math.sin(Math.PI*t);
+              y-=cell*.56*arc;
+              scale=sy=(hero?1.55:1.22)+.55*arc;
             } else if (base===P.PAWN) {
-              scale=sy=dx ? 1.75 : 1.12;
-              rot=dx ? Math.sign(dx)*.4 : -.10*(1-t);
+              const p = out(t);
+              x = src.x + dx*p; y = src.y + dy*p;
+              scale = sy = (hero ? 1.32 : 1.16) + .18*Math.sin(Math.PI*p);
+              rot = dx ? Math.sign(dx)*.22*(1-p*.4) : -.08*(1-p);
               if (hero) y-=cell*.22*Math.sin(t*Math.PI*2);
+            } else if (dragon) {
+              const wave = Math.sin(Math.PI*t);
+              const sway = wave * cell * .26 * Math.sin(t * Math.PI * 2);
+              x += -uy * sway;
+              y += ux * sway;
+              scale = sy = 1.24 + .38 * wave;
             } else if (meeting) {
               x=src.x+dx*t*t; y=src.y+dy*t*t;
+            } else if (base===P.GENERAL) {
+              const p = out(t);
+              x = src.x + dx*p; y = src.y + dy*p;
+              scale = sy = 1.22 + .24 * Math.sin(Math.PI*p);
             }
-            if (centre) {
-              const ox=(centre.x-32)*size*scale/64,oy=(centre.y-32)*size*sy/64;
-              x-=Math.cos(rot)*ox-Math.sin(rot)*oy;
-              y-=Math.sin(rot)*ox+Math.cos(rot)*oy;
+            if (resisted) {
+              x-=dx*.18*impact; y-=dy*.18*impact; rot+=impact*.8;
+            } else if (elapsed>=0 && !small) {
+              // Crisp slight recoil ("微微回弹") on contact before fading out.
+              const bounce = Math.sin(Math.PI * recoil);
+              x -= ux * size * .18 * bounce;
+              y -= uy * size * .18 * bounce;
+              const pop = 1 + .14 * (1 - recoil);
+              scale *= pop;
+              sy *= pop;
             }
-            if (resisted) { x-=dx*.18*impact; y-=dy*.18*impact; rot+=impact*.8; }
             if (edge) pose(edge,x+cell*.012,y+cell*.028,scale,fade*.85,rot,sy);
-            else pose(shadow,x+1.5,y+2,scale,fade*(ids.length>1?.26:.8),rot,sy);
-            if (trail) pose(trail,x-dx*.065,y-dy*.065,scale,fade*(hero||rank>1?.65:.36),rot,sy);
-            shots.forEach((s,j)=>{
-              const wave = dragon && !small ? Math.sin(Math.PI*t) : 0;
-              const shift = wave*cell*Math.sin(t*8-j*.58)*.42;
-              if (brushShadow[j]) pose(brushShadow[j],x+1.4,y+1.8,scale,fade*.94,rot,sy);
-              pose(s,x+shift*dy/length-wave*j*dx*.027,y-shift*dx/length-wave*j*dy*.027,
-                scale,fade,rot,sy);
-              s.tint = elapsed>=0 ? white : color;
-            });
+            else if (base!==P.CANNON) pose(shadow,x+1.5,y+2,scale,fade*.58,rot,sy);
+            if (trail) {
+              const trailFade = elapsed>=0 ? 0 : fade*(hero||rank>1?.52:.34);
+              pose(trail,x-ux*size*.38,y-uy*size*.38,scale*.94,trailFade,rot,sy*.94);
+            }
+            pose(shot,x,y,scale,fade,rot,sy);
+            shot.tint = elapsed>=0 ? white : color;
           }
           burst.alpha = small ? (elapsed>=0 ? 1-impact : 0) : (elapsed>=0 ? 1-out(impact) : 0);
           burst.scale.set(.74+out(impact)*(resisted?.35:1.05));
           if (cracks) cracks.alpha=elapsed>=0 ? 1-scatter : 0;
           if (victim && !victim.destroyed && !resisted && elapsed>=0) {
-            victim.alpha = 1-clamp(impact*(obstacle?2.4:4));
+            victim.alpha = 1-clamp(impact*(obstacle?2.4:6));
           }
-          sparks.forEach((s,j)=>{
-            const a=j*Math.PI/2+.45;
-            pose(s,dst.x+Math.cos(a)*size*out(scatter),dst.y+Math.sin(a)*size*out(scatter),
-              1.35,elapsed>=0 ? 1-scatter : 0,scatter*(j%2?1:-1));
-          });
-          const separate = out(impact*4)*size*.16;
-          halves?.forEach((half,j)=>{
-            const d=(j?1:-1)*separate;
-            half.tint=impact<.14 ? white : primary;
-            pose(half,dst.x+(plane===0?0:plane===1?d:plane===2?-.707*d:.707*d),
-              dst.y+(plane===1?0:plane===0?d:.707*d),1,elapsed>=0 ? 1-clamp((impact-.21)*10) : 0);
-          });
           shards.forEach(({obj,x,y},j)=>{
-            const q = clamp(scatter*(meeting?1.45:1)-(meeting?j*.032:0));
-            const a=Math.atan2(y,x)+Math.sin(j*3.7)*.62;
-            const far=size*(.44+.35*(j%3))*(base===P.CANNON||meeting?1.32:.79);
-            const cut = Math.sign(dx*y-dy*x || (j%2?1:-1))*out(impact*4)*size*.16;
-            const push = base===P.PAWN ? out(impact)*.42*size : 0;
-            const sx = (slash ? -cut*dy : push*dx)/length;
-            const sy = (slash ? cut*dx : push*dy)/length;
-            const crush = heavy ? Math.sin(Math.PI*clamp(impact*2)) : 0;
-            const spin = q*(j%2?1:-1)*1.12;
-            const tx = dst.x+sx+out(q)*far*Math.cos(a);
-            const ty = dst.y+sy+out(q)*far*Math.sin(a)+size*(q*q*.35+.16*crush);
-            obj.tint = impact<.14 ? white : j%3===0 ? accent : primary;
-            const opacity = halves ? clamp((impact-.21)*10) : 1;
-            pose(obj,tx,ty,1+.24*crush,elapsed>=0 ? opacity*(1-q*q) : 0,spin,1-.51*crush);
+            const q = clamp(scatter*(meeting?1.35:1)-(meeting?j*.04:0));
+            const spreadLen = Math.hypot(x, y) || 1;
+            const nx = (x / spreadLen) * .72 + ux * .28;
+            const ny = (y / spreadLen) * .72 + uy * .28;
+            const nLen = Math.hypot(nx, ny) || 1;
+            const far = size * (.56 + .22 * (j % 3)) * (base === P.CANNON || meeting ? 1.25 : .92);
+            const crush = heavy ? Math.sin(Math.PI * clamp(impact * 2.2)) : 0;
+            const spin = q * (j % 2 ? 1 : -1) * .68;
+            const tx = dst.x + out(q) * far * (nx / nLen);
+            const ty = dst.y + out(q) * far * (ny / nLen) + size * (q * q * .28 + .12 * crush);
+            const rScale = (1.12 - .20 * q) * (1 + .16 * crush);
+            const rSy = (1.12 - .20 * q) * (1 - .32 * crush);
+            obj.tint = impact < .12 ? white : j % 2 === 0 ? primary : accent;
+            pose(obj, tx, ty, rScale, elapsed >= 0 ? (1 - q * q) : 0, spin, rSy);
           });
           chips.forEach((chip,j)=>{
             const a=j*2.4+angle;
-            const r=size*(.24+.82*out(scatter));
-            chip.position.set(dst.x+r*Math.cos(a),dst.y+r*Math.sin(a)+size*scatter**2*.48);
+            const r=size*(.24+.78*out(scatter));
+            chip.position.set(dst.x+r*Math.cos(a),dst.y+r*Math.sin(a)+size*scatter**2*.42);
             chip.rotation=a+scatter*2;
             chip.alpha=elapsed>=0 ? 1-scatter : 0;
           });
@@ -442,7 +443,8 @@ export class SkillEffectPlayer {
           pose(relay,mix(from.x,src.x,out(u)),mix(from.y,src.y,out(u)),1.25,charge);
         }
         const float = small ? 0 : -size*.09*charge;
-        pose(lift,src.x,src.y+float,1,split.length ? .23*charge : 1-travel);
+        const chargeScale = small ? 1 : (u < .45 ? 1 - .14 * Math.sin(Math.PI * u / .45) : 1 + .18 * out((u - .45) / .55));
+        pose(lift,src.x,src.y+float,chargeScale,split.length ? .23*charge : (1-clamp(travel*3)));
         split.forEach((s,j)=>{
           let x=0,y=float,sx=1,sy=1,rot=0;
           let glow=false;

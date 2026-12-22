@@ -9,6 +9,7 @@ export type CharacterData = {
   fullTexture: Texture;
   mask?: Texture;
   halves?: Texture[];
+  radicals?: StrokeData[];
   strokes: StrokeData[];
 };
 
@@ -43,6 +44,30 @@ const traces: Record<string, Lines> = {
     [40,17,51,17,45,23,31,32],[37,21,42,25],[33,25,37,29],[28,36,54,34],[33,40,39,44],[45,27,45,50,37,48]],
 };
 
+// Radical / structural-component groupings referencing stroke indices in `traces`.
+// Each character splits into 2-4 crisp, immediately recognizable Chinese components.
+type Groups = number[][];
+const carRadicals: Groups = [[0], [1, 2, 3, 4], [5], [6]]; // 車: 上横 + 中框 + 下横 + 贯通中竖
+const horseRadicals: Groups = [[0, 1, 2, 3, 4], [5], [6, 7, 8, 9]]; // 馬: 马首身 + 弯钩 + 四点底(灬)
+const pawnRadicals: Groups = [[0, 1, 2, 3, 4], [5], [6]]; // 兵: 丘 + 左撇 + 右点(八)
+const elephantRadicals: Groups = [[0, 1], [2, 3, 4], [5, 6, 7, 8, 9, 10]]; // 象: 象首 + 象身 + 象足
+const dragonRadicals: Groups = [[0, 1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12, 13]]; // 龍: 立 + 月 + 龙身
+const radicalGroups: Record<string, Groups> = {
+  chariot: carRadicals, chariot_tank: carRadicals,
+  horse: horseRadicals, horse_iron: horseRadicals,
+  pawn: pawnRadicals, pawn_engineer: pawnRadicals,
+  pawn_e: [[0, 1], [2, 3], [4, 5], [6, 7]], // 卒: 亠 + 左人 + 右人 + 十
+  cannon: [[0, 1, 2, 3], [4, 5], [6, 7]], // 炮: 火 + 勹 + 己
+  cannon_e: [[0, 1, 2, 3], [4, 5], [6, 7]], // 砲: 石 + 勹 + 己
+  elephant: [[0, 1, 2, 3], [4, 5, 6, 7]], // 相: 木 + 目
+  elephant_e: elephantRadicals, elephant_mengma: elephantRadicals,
+  advisor: [[0, 1], [2, 3, 4]], // 仕: 亻 + 士
+  advisor_e: [[0], [1], [2]], // 士: 上横 + 中竖 + 下横
+  general: [[0, 1, 2, 3], [4, 5, 6]], // 帥: 𠂤 + 巾
+  general_e: [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10]], // 將: 丬 + 夕 + 寸
+  loong_piece: dragonRadicals, loong_flame: dragonRadicals,
+};
+
 function distance(x: number, y: number, path: number[]): number {
   let best = Infinity;
   for (let i = 2; i < path.length; i += 2) {
@@ -54,10 +79,18 @@ function distance(x: number, y: number, path: number[]): number {
 }
 
 function traceIcon(key: string, texture: Texture): CharacterData | null {
-  const lines = traces[key] ?? traces[key.slice(0,-2)];
+  const baseKey = traces[key] ? key : key.slice(0, -2);
+  const lines = traces[baseKey];
   if (!lines || typeof document === 'undefined') return null;
+  const groups = radicalGroups[baseKey] ?? lines.map((_, idx) => [idx]);
+  const strokeToRadical = new Int16Array(lines.length).fill(0);
+  for (let r = 0; r < groups.length; r++) {
+    for (const strokeIdx of groups[r]) {
+      if (strokeIdx >= 0 && strokeIdx < lines.length) strokeToRadical[strokeIdx] = r;
+    }
+  }
   const canvas = document.createElement('canvas');
-  canvas.width = 66 * (lines.length + 9);
+  canvas.width = 66 * (lines.length + 1 + groups.length);
   canvas.height = 66;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
@@ -65,6 +98,7 @@ function traceIcon(key: string, texture: Texture): CharacterData | null {
   const src = ctx.getImageData(1, 1, 64, 64).data;
   const atlas = ctx.createImageData(canvas.width, canvas.height);
   const sums = lines.map(() => ({x:0, y:0, weight:0}));
+  const rSums = groups.map(() => ({x:0, y:0, weight:0}));
   for (let i = 0; i < 4096; i++) {
     const alpha = src[4*i+3];
     if (!alpha) continue;
@@ -77,12 +111,13 @@ function traceIcon(key: string, texture: Texture): CharacterData | null {
     sums[id].x += x*alpha;
     sums[id].y += y*alpha;
     sums[id].weight += alpha;
+    const rId = strokeToRadical[id];
+    rSums[rId].x += x*alpha;
+    rSums[rId].y += y*alpha;
+    rSums[rId].weight += alpha;
     const offset = 4*((Math.floor(y)+1)*canvas.width+Math.floor(x)+1);
-    // Horizontal, vertical and the two palace diagonals. The two sides
-    // separate briefly before the individual strokes scatter.
-    const slots = [0,id+1];
-    for (const [axis,d] of [y-32,x-32,y-x,y+x-64].entries())
-      slots.push(lines.length+1+2*axis+Number(d>=0));
+    // Slot 0 = full white mask, 1..N = individual strokes, N+1..N+G = radical blocks.
+    const slots = [0, id + 1, lines.length + 1 + rId];
     for (const index of slots) {
       const slot = offset + 264*index;
       atlas.data.fill(255,slot,slot+3);
@@ -93,10 +128,13 @@ function traceIcon(key: string, texture: Texture): CharacterData | null {
   const source = Texture.from(canvas, true).source;
   const frame = (i: number) => new Rectangle(66*i+1,1,64,64);
   return {
-    fullTexture: texture, mask: new Texture({source, frame: frame(0)}),
-    halves: Array.from({length:8},(_,i)=>new Texture({source,frame:frame(lines.length+1+i)})),
+    fullTexture: texture,
+    mask: new Texture({source, frame: frame(0)}),
     strokes: sums.map(({x,y,weight},i) => ({
       frame: frame(i+1), centroid: weight ? { x:x/weight, y:y/weight } : {x:32,y:32},
+    })),
+    radicals: rSums.map(({x,y,weight},i) => ({
+      frame: frame(lines.length + 1 + i), centroid: weight ? { x:x/weight, y:y/weight } : {x:32,y:32},
     })),
   };
 }

@@ -16,6 +16,7 @@ function makePieceKey(type: PieceType, isPlayer: boolean): string {
 export class CharacterShatterPool {
   private dataMap = new Map<string, CharacterData>();
   private strokeTextureMap = new Map<string, StrokeSpriteData[]>();
+  private radicalTextureMap = new Map<string, StrokeSpriteData[]>();
   private ready = false;
 
   constructor() {
@@ -46,6 +47,16 @@ export class CharacterShatterPool {
         centroid: { ...s.centroid },
       }));
       this.strokeTextureMap.set(key, strokes);
+      if (data.radicals?.length) {
+        const radicals = data.radicals.map(r => ({
+          texture: new Texture({
+            source: (data.mask ?? data.fullTexture).source,
+            frame: r.frame.clone(),
+          }),
+          centroid: { ...r.centroid },
+        }));
+        this.radicalTextureMap.set(key, radicals);
+      }
     }
     this.ready = true;
     if (this.dataMap.size === 0) {
@@ -60,6 +71,11 @@ export class CharacterShatterPool {
   /** Get stroke data for a piece icon key (use getPlayerKey / getEnemyKey). */
   getStrokes(key: string): StrokeSpriteData[] | null {
     return this.strokeTextureMap.get(key) ?? null;
+  }
+
+  /** Get radical/structural-component blocks for a piece icon key, falling back to strokes. */
+  getRadicals(key: string): StrokeSpriteData[] | null {
+    return this.radicalTextureMap.get(key) ?? this.strokeTextureMap.get(key) ?? null;
   }
 
   getHalves(key:string,axis:number) {
