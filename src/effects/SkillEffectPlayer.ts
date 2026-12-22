@@ -275,12 +275,19 @@ export class SkillEffectPlayer {
           for (let j=-1;j<=1;j++) cracks.moveTo(-size*.45,0).lineTo(-size*.13,j*size*.09)
             .lineTo(0,-j*size*.07).lineTo(size*.4,j*size*.32).stroke({color:ink,width:2});
         }
-        // Victim explodes into 2-4 recognizable Chinese radical/structural blocks.
+        // Victim explodes into 2-4 high-contrast Chinese radical/structural blocks with dark drop shadow.
+        const victimHot = ally ? gold : 0xff5247;
+        const victimWarm = ally ? white : 0xffe6a3;
         const shards = resisted || small ? [] : (this.pool?.getRadicals(victimKey)??[]).map((s,j)=>({
-          obj:makeRadical(victimKey,j,enemyIntercept ? CONFIG.COLORS.THREAT_LINE : primary),
+          shd:makeRadical(victimKey,j,ink),
+          obj:makeRadical(victimKey,j,j%2===0 ? victimHot : victimWarm),
           x:(s.centroid.x-32)/64,
           y:(s.centroid.y-32)/64,
         }));
+        for (const s of shards) {
+          group.setChildIndex(s.shd, group.children.length - 1);
+          group.setChildIndex(s.obj, group.children.length - 1);
+        }
         const chips = !lean && !resisted ? Array.from({length:obstacle?6:rich?3:0},(_,j)=>
           group.addChild(new Graphics().poly([0,0,cell*(obstacle?.18:.08),-2,3,cell*(obstacle?.13:.05)])
             .fill(obstacle ? (j%2?0x857769:0xcbb69c) : j%2?secondary:accent))) : [];
@@ -294,8 +301,8 @@ export class SkillEffectPlayer {
           const t = clamp(((time-cast)/flight-stagger)/(1-stagger));
           const elapsed = time-contactTime;
           const impact = clamp(elapsed/tail);
-          const scatter = clamp((impact-(meeting?.09:.11))/(meeting?.62:.89));
-          const recoil = elapsed>=0 && !resisted ? clamp(impact/.34) : 0;
+          const scatter = clamp((impact-(meeting?.05:.04))/(meeting?.75:.96));
+          const recoil = elapsed>=0 && !resisted ? clamp(impact/.22) : 0;
           const flightFade = small ? out(t) : out(t*5);
           const fade = flightFade * (resisted ? (1-clamp(impact*2.5)) : elapsed>=0 ? (1-recoil) : 1);
           const bridgePulse = Math.max(0,1-Math.abs(t-fraction)*screenStep*.95);
@@ -396,21 +403,24 @@ export class SkillEffectPlayer {
           if (victim && !victim.destroyed && !resisted && elapsed>=0) {
             victim.alpha = 1-clamp(impact*(obstacle?2.4:6));
           }
-          shards.forEach(({obj,x,y},j)=>{
-            const q = clamp(scatter*(meeting?1.35:1)-(meeting?j*.04:0));
+          shards.forEach(({shd,obj,x,y},j)=>{
+            const q = clamp(scatter*(meeting?1.25:1)-(meeting?j*.035:0));
             const spreadLen = Math.hypot(x, y) || 1;
-            const nx = (x / spreadLen) * .72 + ux * .28;
-            const ny = (y / spreadLen) * .72 + uy * .28;
+            const nx = (x / spreadLen) * .78 + ux * .22;
+            const ny = (y / spreadLen) * .78 + uy * .22;
             const nLen = Math.hypot(nx, ny) || 1;
-            const far = size * (.56 + .22 * (j % 3)) * (base === P.CANNON || meeting ? 1.25 : .92);
-            const crush = heavy ? Math.sin(Math.PI * clamp(impact * 2.2)) : 0;
-            const spin = q * (j % 2 ? 1 : -1) * .68;
+            const far = size * (1.22 + .24 * (j % 3)) * (base === P.CANNON || meeting ? 1.22 : 1.0);
+            const crush = heavy ? Math.sin(Math.PI * clamp(impact * 2.8)) : 0;
+            const spin = out(q) * (j % 2 ? 1 : -1) * .72;
             const tx = dst.x + out(q) * far * (nx / nLen);
-            const ty = dst.y + out(q) * far * (ny / nLen) + size * (q * q * .28 + .12 * crush);
-            const rScale = (1.12 - .20 * q) * (1 + .16 * crush);
-            const rSy = (1.12 - .20 * q) * (1 - .32 * crush);
-            obj.tint = impact < .12 ? white : j % 2 === 0 ? primary : accent;
-            pose(obj, tx, ty, rScale, elapsed >= 0 ? (1 - q * q) : 0, spin, rSy);
+            const ty = dst.y + out(q) * far * (ny / nLen) + size * (q * q * .34 + .10 * crush);
+            const rScale = (1.34 - .24 * q) * (1 + .14 * crush);
+            const rSy = (1.34 - .24 * q) * (1 - .26 * crush);
+            // Hold full opacity for first 58% of shatter so every radical is unmistakable, then fade smoothly.
+            const alpha = elapsed >= 0 ? (q < .58 ? 1 : 1 - Math.pow((q - .58) / .42, 1.4)) : 0;
+            obj.tint = impact < .10 ? white : j % 2 === 0 ? victimHot : victimWarm;
+            pose(shd, tx + 2.5, ty + 3.5, rScale * 1.04, alpha * .82, spin, rSy * 1.04);
+            pose(obj, tx, ty, rScale, alpha, spin, rSy);
           });
           chips.forEach((chip,j)=>{
             const a=j*2.4+angle;
@@ -494,8 +504,8 @@ export class SkillEffectPlayer {
         this.onStepClimax?.();
         opts.onHit?.(index);
       },[],start+hit);
-      tl.call(()=>opts.onRemove?.(index,this.skipped),[],start+hit+tail*(meeting?.62:.47));
-      start+=hit+(small ? tail : meeting ? tail : enemyIntercept ? Math.min(.09,tail*.45) : Math.min(.115,tail*.53));
+      tl.call(()=>opts.onRemove?.(index,this.skipped),[],start+hit+tail*(meeting?.55:.28));
+      start+=hit+(small ? tail : meeting ? tail : enemyIntercept ? Math.min(.13,tail*.32) : Math.min(.16,tail*.34));
     });
     if (!tl.duration()) { this.cleanup?.(); done(); return; }
     tl.play();

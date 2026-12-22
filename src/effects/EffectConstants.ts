@@ -185,7 +185,7 @@ export const DECREE = {
 
 // Cast, travel and debris lifetime in seconds. Shared by all material palettes.
 export const GLYPH_TIMING: Record<string, readonly [number,number,number]> = {
-  pawn: [.065,.09,.16], advisor: [.075,.105,.17], chariot: [.085,.115,.19],
-  horse: [.105,.21,.19], cannon: [.13,.225,.20], elephant: [.12,.22,.205],
-  general: [.145,.16,.24], loong_piece: [.15,.32,.28],
+  pawn: [.065,.09,.44], advisor: [.075,.105,.46], chariot: [.085,.115,.48],
+  horse: [.105,.21,.48], cannon: [.13,.225,.50], elephant: [.12,.22,.50],
+  general: [.145,.16,.54], loong_piece: [.15,.32,.56],
 };
