@@ -32,6 +32,12 @@ function pagesAssets(): Plugin {
         }
       }
       for (let i = 1; i <= 20; i++) files.push(`levels/level_${1000 + i}.json`);
+      // Emit root-level *.txt verification files (e.g., WeChat webmaster / robots.txt)
+      for (const file of readdirSync(root, { withFileTypes: true })) {
+        if (file.isFile() && /\.txt$/.test(file.name)) {
+          this.emitFile({ type: 'asset', fileName: file.name, source: readFileSync(path.join(root, file.name)) });
+        }
+      }
       const digest = createHash('sha256');
       for (const fileName of files) {
         const source = readFileSync(path.join(root, fileName));
