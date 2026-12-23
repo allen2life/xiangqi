@@ -25,7 +25,7 @@ function pagesAssets(): Plugin {
     enforce: 'post',
     generateBundle(_, bundle) {
       const root = path.join(__dirname, 'public');
-      const files = ['manifest.webmanifest', 'logos/logo.jpg', 'logos/logo_xiangqi_128.jpg'];
+      const files = ['manifest.webmanifest', 'logos/logo.jpg', 'logos/logo_xiangqi_128.jpg', 'logos/icon-192.png', 'logos/icon-512.png'];
       for (const dir of ['audio', 'icons', 'icons/seal']) {
         for (const file of readdirSync(path.join(root, dir), { withFileTypes: true })) {
           if (file.isFile() && /\.(png|jpg|mp3|wav)$/.test(file.name)) files.push(`${dir}/${file.name}`);
@@ -34,7 +34,7 @@ function pagesAssets(): Plugin {
       for (let i = 1; i <= 20; i++) files.push(`levels/level_${1000 + i}.json`);
       // Emit root-level *.txt verification files and og-card.jpg (kept outside SW precache)
       for (const file of readdirSync(root, { withFileTypes: true })) {
-        if (file.isFile() && (/\.txt$/.test(file.name) || file.name === 'og-card.jpg')) {
+        if (file.isFile() && (/\.txt$/.test(file.name) || file.name === 'og-card.jpg' || file.name === 'sitemap.xml')) {
           this.emitFile({ type: 'asset', fileName: file.name, source: readFileSync(path.join(root, file.name)) });
         }
       }

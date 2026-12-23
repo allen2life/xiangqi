@@ -116,7 +116,7 @@ function mountGame(app: Application): void {
     maker?.deactivate();
     makerShell?.classList.add('hidden');
     setFormalPanelsHidden(false);
-    if (window.location.search.includes('p=')) {
+    if (window.location.search.includes('p=') || window.location.search.includes('mode=maker')) {
       window.history.replaceState({}, '', window.location.pathname);
     }
     game.showLobby();
@@ -153,7 +153,8 @@ function mountGame(app: Application): void {
 
   game.setOnMakerOpen(() => enterMakerMode());
 
-  const hasMakerParam = new URLSearchParams(window.location.search).has('p');
+  const searchParams = new URLSearchParams(window.location.search);
+  const hasMakerParam = searchParams.has('p') || searchParams.get('mode') === 'maker';
   if (hasMakerParam) {
     enterMakerMode(window.location.search);
   } else {
