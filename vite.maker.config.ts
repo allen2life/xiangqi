@@ -26,7 +26,7 @@ function makerRuntimeAssets(): Plugin {
     enforce: 'post',
     generateBundle() {
       const pub = path.join(__dirname, 'public');
-      const files: string[] = ['logos/logo_xiangqi_128.jpg'];
+      const files: string[] = ['logos/logo_xiangqi_128.jpg', 'og-card.jpg'];
       for (const dir of ['audio', 'icons']) {
         for (const entry of readdirSync(path.join(pub, dir), { withFileTypes: true })) {
           if (entry.isFile() && /\.(png|jpg|mp3|wav)$/.test(entry.name)) {
