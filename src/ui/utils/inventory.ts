@@ -24,23 +24,35 @@ export function applyAuthoritativeInventory(items: Record<string, number>, balan
   engineBridge.platformSave();
 }
 
-/** Bonus key → display name mapping (引擎只返回 key，UI 层负责本地化) */
-export const BONUS_NAMES: Record<string, string> = {
-  bonus_cannon: t('bonusCannon'),
-  bonus_cannon_t2: t('bonusCannonT2'),
-  bonus_horse: t('bonusHorse'),
-  bonus_horse_t2: t('bonusHorseT2'),
-  bonus_horse_t3: t('bonusHorseT3'),
-  bonus_chariot_t1: t('bonusChariotT1'),
-  bonus_chariot_t2: t('bonusChariotT2'),
-  bonus_elephant: t('bonusElephant'),
-  bonus_general: t('bonusGeneral'),
-  bonus_kingslayer: t('bonusKingslayer'),
-  bonus_kings_meeting: t('bonusKingsMeeting'),
-  bonus_stars: t('bonusStars'),
-  victory_kings_meeting: t('victoryKingsMeeting'),
-  victory_normal: t('victoryNormal'),
+const BONUS_NAME_KEYS: Record<string, string> = {
+  bonus_cannon: 'bonusCannon',
+  bonus_cannon_t2: 'bonusCannonT2',
+  bonus_horse: 'bonusHorse',
+  bonus_horse_t2: 'bonusHorseT2',
+  bonus_horse_t3: 'bonusHorseT3',
+  bonus_chariot_t1: 'bonusChariotT1',
+  bonus_chariot_t2: 'bonusChariotT2',
+  bonus_elephant: 'bonusElephant',
+  bonus_general: 'bonusGeneral',
+  bonus_kingslayer: 'bonusKingslayer',
+  bonus_kings_meeting: 'bonusKingsMeeting',
+  bonus_stars: 'bonusStars',
+  victory_kings_meeting: 'victoryKingsMeeting',
+  victory_turns_left: 'victoryTurnsLeft',
+  victory_cards_left: 'victoryCardsLeft',
+  victory_normal: 'victoryNormal',
 };
+
+/** Dynamic localized bonus name lookup (safe across runtime language switches) */
+export function getBonusName(key: string): string {
+  const i18nKey = BONUS_NAME_KEYS[key];
+  return i18nKey ? t(i18nKey) : key;
+}
+
+/** Bonus key → display name mapping (kept for backwards compatibility) */
+export const BONUS_NAMES: Record<string, string> = Object.fromEntries(
+  Object.entries(BONUS_NAME_KEYS).map(([k, i18nKey]) => [k, t(i18nKey)]),
+);
 
 export function projectInventoryWithSessionSouls(
   items: Readonly<Record<string, number>>,

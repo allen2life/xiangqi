@@ -5,7 +5,7 @@
 
 import { CAMPAIGN_LEVEL_COUNT } from '../../config/levelMeta';
 import { t } from '../../i18n';
-import { BONUS_NAMES } from '../utils/inventory';
+import { getBonusName } from '../utils/inventory';
 import { SEAL_TIERS, sealArtwork } from '../sealDefs';
 import { ITEM_DEFS } from '../../config';
 import { engineBridge } from '../../wasm/EngineBridge';
@@ -95,7 +95,15 @@ export class SettlementController {
     else combatHtml += makeRow(t('settlement.noLoss'), '0', 'green');
     if (data.comboGain > 0) combatHtml += makeRow(t('settlement.combo'), `+${data.comboGain}`, 'green');
     for (const b of combatBonuses) {
-      combatHtml += makeRow(BONUS_NAMES[b.name] || b.name, `+${b.score}`, 'orange');
+      combatHtml += makeRow(getBonusName(b.name), `+${b.score}`, 'orange');
+    }
+
+    // ── Victory & efficiency bonuses (turns left, unused cards, Kings' Meeting finish) ──
+    const victoryBonuses = data.bonusScores.filter(b => b.name.startsWith('victory_'));
+    let victoryBonusHtml = '';
+    if (victoryBonuses.length > 0) {
+      victoryBonusHtml = `<div class="section-title section-title-spaced">${t('settlement.victoryBonus')}</div>` +
+        victoryBonuses.map(b => makeRow(getBonusName(b.name), `+${b.score}`, 'orange')).join('');
     }
 
     // ── Star section ──
@@ -150,6 +158,7 @@ export class SettlementController {
           <summary>${t('v1.details')}</summary>
           <div class="section-title">${t('settlement.combat')}</div>${combatHtml}
           <div class="settlement-row total"><span>${t('settlement.combatTotal')}</span><span class="val green">${combatTotal}</span></div>
+          ${victoryBonusHtml}
           <div class="section-title section-title-spaced">${t('settlement.starSection')}</div>
           <div class="settlement-row"><span>${t('bonusStars')}</span><span class="val orange">+${starBonus}</span></div>
           <div class="section-title section-title-spaced">${t('settlement.final')}</div>
@@ -313,8 +322,9 @@ export class SettlementController {
     let valueRow = '';
     if (engineBridge.formationPar && index > 0) {
       cond = index === 1 ? t('formation.doubleGoal') : t('formation.par', { n: engineBridge.formationPar });
-      valueRow = index === 1 ? t('star.curKills', { cur: data.maxKillsPerStep, need: 2 })
+      const valText = index === 1 ? t('star.curKills', { cur: data.maxKillsPerStep, need: 2 })
         : t('star.curTurns', { cur: data.turnCount, max: engineBridge.formationPar });
+      valueRow = `<div class="star-detail-value">${valText}</div>`;
     } else if (index === 1) {
       valueRow = `<div class="star-detail-value">${t('star.curRestraint', { wagon: data.wagonCount, ally: data.allyLostPenalty })}</div>`;
     } else if (index === 2) {

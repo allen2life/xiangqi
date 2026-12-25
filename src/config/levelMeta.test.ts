@@ -176,7 +176,7 @@ describe('Formation campaign against the shipped WASM', () => {
     expect(engine.getCellCamp(3, 2)).toBe(Camp.NONE);
     expect(engine.getCellCamp(3, 0)).toBe(cannonFirst ? Camp.ENEMY : Camp.NONE);
     expect(engine.getGameResult()).toBe(cannonFirst ? 0 : 1);
-    expect(engine.getScore()).toBe(cannonFirst ? 510 : 5610);
+    expect(engine.getScore()).toBe(cannonFirst ? 510 : 6410);
   });
 
   it.each([[13, 'R51 H32 C60'], [17, 'C71 R31 C73 / H52 P60']] as const)(
