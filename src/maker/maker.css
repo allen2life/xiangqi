@@ -386,8 +386,10 @@ canvas#pixi-canvas {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-height: 0;
   max-height: 52vh;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding-right: 2px;
 }
 .plaza-empty {
@@ -669,6 +671,7 @@ html[lang="en"] #maker-shell .hand-tray {
   position: fixed;
   inset: 0;
   z-index: 40;
+  pointer-events: auto;
   background: rgba(8, 11, 20, 0.72);
   backdrop-filter: blur(6px);
   display: flex;
@@ -774,6 +777,7 @@ html[lang="en"] #maker-shell .hand-tray {
 }
 
 .preset-card {
+  flex-shrink: 0;
   text-align: left;
   padding: 11px 12px;
   border-radius: 12px;
@@ -792,6 +796,7 @@ html[lang="en"] #maker-shell .hand-tray {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 4px;
 }
 
@@ -802,6 +807,8 @@ html[lang="en"] #maker-shell .hand-tray {
 }
 
 .preset-tag {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 11px;
   padding: 2px 7px;
   border-radius: 999px;

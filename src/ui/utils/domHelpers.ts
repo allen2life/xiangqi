@@ -5,11 +5,18 @@
 
 import { resolveIconSrc } from '../../utils/iconAssetCache';
 
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
 export function showToast(message: string, durationSec: number): void {
-  const el = document.getElementById('ui-toast')!;
+  const el = document.getElementById('ui-toast');
+  if (!el) return;
   el.textContent = message;
   el.classList.remove('hidden');
-  setTimeout(() => el.classList.add('hidden'), durationSec * 1000);
+  if (toastTimer !== null) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.classList.add('hidden');
+    toastTimer = null;
+  }, Math.max(0.5, durationSec) * 1000);
 }
 
 export function showConfirmDialog(message: string, onConfirm: () => void): void {

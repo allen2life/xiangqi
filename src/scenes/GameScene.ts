@@ -286,7 +286,7 @@ export class GameScene {
     const res = await queryRank(gameType, qLevel, period, SaveManager.getHash() || undefined);
     if (seq !== this.lbReqSeq) return;
     if (res.code !== 0 || !res.data) {
-      this.ui.showToast(t('err.rank_unavailable'), 2200);
+      this.ui.showToast(t('err.rank_unavailable'), 2.2);
       this.ui.showLeaderboard([], null, 0, tab, this.lbLevel, gameType, period, false);
       return;
     }
