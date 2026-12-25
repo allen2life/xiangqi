@@ -76,6 +76,15 @@ export function dailyDateToSeed(dateStr: string): number {
   return u === 0 ? 1 : u;
 }
 
+/** 每日一盘精选阵型题库（跳过 1~4 关新手引导，覆盖 5~20 关共 16 副纯回合阵型残局） */
+export const DAILY_FORMATION_POOL = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] as const;
+
+/** 根据 YYYY-MM-DD 日期从精选阵型题库中确定性选出今日关卡（全球统一） */
+export function dailyDateToLevel(dateStr: string): number {
+  const seed = dailyDateToSeed(dateStr);
+  return DAILY_FORMATION_POOL[seed % DAILY_FORMATION_POOL.length];
+}
+
 function todayStr(): string {
   return getTodayDateStr();
 }

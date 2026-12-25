@@ -36,7 +36,7 @@ import type { UIBridge, PieceInfo, SettlementData } from '../ui/UIBridge';
 import { Layout } from '../ui/Layout';
 import { EngineItemType } from '../wasm/types';
 import { LoongLamp } from './LoongLamp';
-import { DailyController, getTodayDateStr, dailyDateToSeed } from '../ui/controllers/DailyController';
+import { DailyController, getTodayDateStr, dailyDateToSeed, dailyDateToLevel } from '../ui/controllers/DailyController';
 import { CAMPAIGN_LEVEL_COUNT, getFormationName, getFormationTip } from '../config/levelMeta';
 import { copyToClipboard } from '../ui/utils/domHelpers';
 import { PIECE_LABELS } from '../ui/utils/pieceIcons';
@@ -317,7 +317,10 @@ export class GameScene {
     SaveManager.ensureGuestIdentity();
     engineBridge.platformInit(SaveManager.getHash(), '1');
     this.lastSettlementData = null;
-    this.ui.onDailyChallenge = () => this.openRun(10, false, undefined, getTodayDateStr());
+    this.ui.onDailyChallenge = () => {
+      const today = getTodayDateStr();
+      this.openRun(dailyDateToLevel(today), true, undefined, today);
+    };
     this.ui.onLeaderboard = () => { void this.openLeaderboard('total', Math.max(1, this.currentLevel), 'all'); };
     this.ui.onLeaderboardCurrentLevel = () => { void this.openLeaderboard('level', Math.max(1, this.currentLevel), 'all'); };
     this.ui.onLeaderboardTabChange = (tab) => { void this.openLeaderboard(tab, this.lbLevel, this.lbPeriod); };
@@ -365,8 +368,9 @@ export class GameScene {
     el.className = 'enter-battle';
     const formation = this.campaignMode && !this.dailyChallengeDate ? getFormationName(this.currentLevel) : '';
     const tip = this.campaignMode && !this.dailyChallengeDate ? getFormationTip(this.currentLevel) : '';
+    const dailyFormation = this.dailyChallengeDate ? getFormationName(this.currentLevel) : '';
     const subHtml = this.dailyChallengeDate
-      ? `<div class="enter-battle-meta">${t('daily.levelTag', { date: this.dailyChallengeDate })}</div>`
+      ? `<div class="enter-battle-meta">${t('daily.levelTag', { date: this.dailyChallengeDate })}${dailyFormation ? ` · ${dailyFormation}` : ''}</div>`
       : formation
         ? `<div class="enter-battle-meta">「${formation}」</div>${tip ? `<div class="enter-battle-tip">${tip}</div>` : ''}`
         : '';

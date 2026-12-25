@@ -3,6 +3,7 @@ import type { RunResult } from './SaveManager';
 // Increment when the hand order, layouts or competitive rules change.
 const STORM_VERSION = '1';
 const CAMPAIGN_VERSION = '3';
+const DAILY_FORMATION_POOL = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] as const;
 export interface Invitation {
   date?: string;
   level: number;
@@ -47,7 +48,9 @@ export function parseInvitation(params: URLSearchParams, lastLevel: number, toda
     if (params.has('challenge') || !/^20\d\d-\d\d-\d\d$/.test(date)
       || date > today || !Number.isFinite(Date.parse(date))
       || new Date(date).toISOString().slice(0,10) !== date) return 'invalid';
-    game = { date, level: 10, seed: seedForDate(date), campaign: false };
+    const seed = seedForDate(date);
+    const level = DAILY_FORMATION_POOL[seed % DAILY_FORMATION_POOL.length];
+    game = { date, level, seed, campaign: true };
   } else {
     const campaign = params.get('mode') === 'c';
     const level = number('lv', campaign ? lastLevel : 10000);
