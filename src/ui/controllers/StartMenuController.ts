@@ -149,10 +149,13 @@ export class StartMenuController {
           <label><input type="checkbox" id="chk-debug"> ${t('start.debugMode')}</label>
         </div>
 
-        <!-- Footer / Rules / Version -->
+        <!-- Footer / Rules / LoongClan / Version -->
         <div class="lobby-footer">
           <button class="lobby-rules-btn" id="btn-rules">
             <span>📜</span> <span>${t('start.btnRules')}</span>
+          </button>
+          <button class="lobby-rules-btn" id="btn-loongclan" type="button">
+            <span>🐉</span> <span>LoongClan</span>
           </button>
           <div class="start-version">v${formatBuildLabel()}</div>
         </div>
@@ -202,6 +205,11 @@ export class StartMenuController {
 
     const showHelp = () => this.showHelpModal(rules);
     document.getElementById('btn-rules')!.addEventListener('click', showHelp);
+    document.getElementById('btn-loongclan')?.addEventListener('click', () => {
+      const dock = (window as unknown as { LoongDock?: { open?: () => void } }).LoongDock;
+      if (dock?.open) dock.open();
+      else window.open('https://loongclan.xyz/?utm_source=xiangqi&utm_medium=lobby_footer', '_blank', 'noopener');
+    });
     document.getElementById('start-logo')!.addEventListener('click', showHelp);
   }
 
