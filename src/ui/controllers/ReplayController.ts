@@ -132,7 +132,7 @@ export class ReplayController {
   /** Share current game record to backend, return full share data (no extra fetch needed). */
   static async shareCurrent(level: number, score: number, stars: number): Promise<ShareResult | null> {
     const hash = SaveManager.getHash();
-    const nickname = SaveManager.getNickname() || 'Player';
+    const nickname = SaveManager.getNickname() || SaveManager.ensureGuestIdentity().nickname;
     if (!hash) { showToast(t('replay.shareFail'), 2); return null; }
 
     let record: string;

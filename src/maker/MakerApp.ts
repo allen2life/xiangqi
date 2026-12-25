@@ -1,5 +1,6 @@
 import { Application } from 'pixi.js';
 import { AudioManager } from '../audio/AudioManager';
+import { SaveManager } from '../core/SaveManager';
 import { copyToClipboard } from '../ui/utils/domHelpers';
 import { PIECE_LABELS } from '../ui/utils/pieceIcons';
 import { engineBridge } from '../wasm/EngineBridge';
@@ -967,7 +968,7 @@ ${shareUrl}`;
                 <span class="preset-tag">${ruleText}</span>
               </div>
               <div class="plaza-meta">
-                <span>@${this.escapeHtml(item.author_name || 'Anonymous')}</span>
+                <span>@${this.escapeHtml(item.author_name || '无名弈客')}</span>
                 <span class="plaza-rate">${statBadge}</span>
               </div>
             </button>
@@ -1046,9 +1047,10 @@ ${shareUrl}`;
       const titleInput = this.elModal.querySelector<HTMLInputElement>('[data-field="plaza-title"]');
       const authorInput = this.elModal.querySelector<HTMLInputElement>('[data-field="plaza-author"]');
       const title = (titleInput?.value || '').trim();
-      const authorName = (authorInput?.value || '').trim() || 'Anonymous';
+      const rawAuthor = (authorInput?.value || '').trim();
+      const authorName = rawAuthor || SaveManager.getNickname() || SaveManager.ensureGuestIdentity().nickname;
       try {
-        if (authorName !== 'Anonymous') localStorage.setItem('xqb_plaza_author', authorName);
+        if (rawAuthor) localStorage.setItem('xqb_plaza_author', rawAuthor);
       } catch { /* ignore */ }
       publishBtn.disabled = true;
       publishBtn.textContent = mt('plaza.publishing');

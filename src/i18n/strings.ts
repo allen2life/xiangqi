@@ -323,7 +323,7 @@ export const STRINGS: StringMap = {
   'publish.confirm': ['确认发布', 'Confirm Publish'],
   'publish.setupHint': ['发布前需要先设置身份', 'Set up your identity first'],
   'publish.nicknameLabel': ['昵称', 'Nickname'],
-  'publish.nicknamePlaceholder': ['给自己取个名吧', 'Choose a nickname'],
+  'publish.nicknamePlaceholder': ['留个雅号吧（如：青衫弈客）', 'Enter your alias (e.g. 青衫弈客)'],
   'publish.passwordLabel': ['口令', 'Password'],
   'publish.passwordPlaceholder': ['xxx', 'xxx'],
   'publish.warning': ['⚠️ 口令即身份，丢失无法找回。可以通过输入原口令使用原身份。建议将所有口令都记在安全的地方。', '⚠️ Password is your identity — cannot be recovered if lost. Use your original password to restore your identity. Keep all passwords safe.'],
@@ -437,7 +437,7 @@ export const STRINGS: StringMap = {
   'lb.nameHeader': ['昵称', 'Nickname'],
   'lb.scoreHeader': ['积分', 'Score'],
   'lb.actionHeader': ['操作', 'Action'],
-  'lb.anonymous': ['匿名', 'Anonymous'],
+  'lb.anonymous': ['无名弈客', '无名弈客'],
   'lb.me': ['我', 'Me'],
   'lb.challenge': ['闯阵', 'Challenge'],
   'lb.noChallenge': ['未设置守阵', '—'],
@@ -453,7 +453,7 @@ export const STRINGS: StringMap = {
   'cs.downloadBtn': ['📥 下载', '📥 Download'],
   'cs.inviteBtn': ['👥 邀请', '👥 Invite'],
   'cs.nicknameLabel': ['昵称', 'Nickname'],
-  'cs.nicknamePlaceholder': ['给自己取个名吧', 'Choose a nickname'],
+  'cs.nicknamePlaceholder': ['留个雅号吧（如：青衫弈客）', 'Enter your alias (e.g. 青衫弈客)'],
   'cs.passwordLabel': ['口令（即身份，务必牢记）', 'Password (your identity — remember it!)'],
   'cs.passwordHint': ['⚠️ 口令丢失无法找回，务必记牢', '⚠️ Lost passwords cannot be recovered. Keep it safe!'],
   'cs.setupHint': ['设置身份后即可使用云端存储功能', 'Set up an identity to use cloud storage'],
@@ -486,7 +486,7 @@ export const STRINGS: StringMap = {
   'cs.downloadFailed': ['下载失败', 'Download failed'],
   'cs.networkError': ['无法连接服务器', 'Network error'],
 
-  'cs.anonymous': ['未设置昵称', 'Unnamed'],
+  'cs.anonymous': ['未立雅号', 'No Alias Yet'],
 
   // ── Share ──
   'share.title': ['分享邀请', 'Share Invite'],

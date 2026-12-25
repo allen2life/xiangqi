@@ -107,6 +107,19 @@ function safeSet(key: string, value: string, hash: string): void {
 // ── Old keys for migration ──
 const OLD_HASH_KEY = 'chess-storm-hash';
 const OLD_NICKNAME_KEY = 'chess-storm-nickname';
+
+const DEFAULT_ALIAS_PREFIXES = [
+  '青衫', '白衣', '墨韵', '松风', '竹影', '霜雪', '星河', '沧澜',
+  '赤壁', '长风', '浮云', '寒江', '孤鸿', '凌霄', '南山', '听雨',
+] as const;
+
+const DEFAULT_ALIAS_SUFFIXES = [
+  '弈客', '棋痴', '居士', '国手', '散人', '先生', '剑客', '隐士',
+  '书生', '山人', '墨客', '道人', '游侠', '词客', '清客', '钓翁',
+] as const;
+
+const LEGACY_GUEST_NICK_RE = /^(Player|棋友)[0-9A-F]{4}$/i;
+
 const OLD_SAVE_KEY = 'chess-storm-save';
 const OLD_GAME_STATE_KEY = 'chess-storm-game';
 const OLD_RECORDS_KEY = 'chess-storm-records';
@@ -331,14 +344,25 @@ export class SaveManager {
     }
   }
 
+  /** 根据哈希稳定生成中国特色默认雅号（如：青衫弈客、松风居士） */
+  static generateDefaultAlias(seedHex: string): string {
+    const clean = (seedHex || '').replace(/[^0-9a-f]/gi, '');
+    const pIdx = clean.length >= 2
+      ? parseInt(clean.slice(0, 2), 16) % DEFAULT_ALIAS_PREFIXES.length
+      : Math.floor(Math.random() * DEFAULT_ALIAS_PREFIXES.length);
+    const sIdx = clean.length >= 4
+      ? parseInt(clean.slice(2, 4), 16) % DEFAULT_ALIAS_SUFFIXES.length
+      : Math.floor(Math.random() * DEFAULT_ALIAS_SUFFIXES.length);
+    return `${DEFAULT_ALIAS_PREFIXES[pIdx]}${DEFAULT_ALIAS_SUFFIXES[sIdx]}`;
+  }
+
   /** 为无口令的访客自动生成并持久化本地身份（可随时在云端同步中绑定口令迁移） */
   static ensureGuestIdentity(): { hash: string; nickname: string } {
     const existing = this.readHash();
     if (existing && existing.hash) {
       let dirty = false;
-      if (!existing.nickname) {
-        const isEn = typeof document !== 'undefined' && document.documentElement?.lang === 'en';
-        existing.nickname = `${isEn ? 'Player' : '棋友'}${existing.hash.slice(0, 4).toUpperCase()}`;
+      if (!existing.nickname || LEGACY_GUEST_NICK_RE.test(existing.nickname.trim())) {
+        existing.nickname = this.generateDefaultAlias(existing.hash);
         dirty = true;
       }
       if (!existing.syncToken || !/^[0-9a-f]{64}$/i.test(existing.syncToken)) {
@@ -350,8 +374,10 @@ export class SaveManager {
     }
     const hash = this.generateHash();
     const syncToken = this.generateHash();
-    const isEn = typeof document !== 'undefined' && document.documentElement?.lang === 'en';
-    const nickname = (existing?.nickname?.trim()) || `${isEn ? 'Player' : '棋友'}${hash.slice(0, 4).toUpperCase()}`;
+    const rawNick = existing?.nickname?.trim() || '';
+    const nickname = (!rawNick || LEGACY_GUEST_NICK_RE.test(rawNick))
+      ? this.generateDefaultAlias(hash)
+      : rawNick;
     this.writeHash({ hash, syncToken, nickname });
     return { hash, nickname };
   }
