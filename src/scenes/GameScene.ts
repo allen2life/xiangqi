@@ -68,7 +68,6 @@ export class GameScene {
   private effectPlayer!: SkillEffectPlayer;
   private boundOnKeyDown: ((e: KeyboardEvent) => void) | null = null;
   private boundOnResize: (() => void) | null = null;
-  private boundOnPieceStyleChange: (() => void) | null = null;
   private _resizeTimer: ReturnType<typeof setTimeout> | null = null;
   private currentThemeId: 'ink' | 'gold' | 'shatter' = 'shatter';
 
@@ -774,9 +773,6 @@ export class GameScene {
     if (this.boundOnKeyDown) window.removeEventListener('keydown', this.boundOnKeyDown);
     this.boundOnKeyDown = (e) => this.onKeyDown(e);
     window.addEventListener('keydown', this.boundOnKeyDown);
-    if (this.boundOnPieceStyleChange) window.removeEventListener('piecestylechange', this.boundOnPieceStyleChange);
-    this.boundOnPieceStyleChange = () => { if (!this.isAnimating) this.refreshUI(); };
-    window.addEventListener('piecestylechange', this.boundOnPieceStyleChange);
 
     // 接入屏幕震动目标 + reduced-motion 偏好
     this.effectPlayer.setShakeTarget(this.app.stage);
@@ -2510,7 +2506,6 @@ export class GameScene {
     if (this.boundOnResize) { window.removeEventListener('resize', this.boundOnResize); this.boundOnResize = null; }
     if (this._resizeTimer) { clearTimeout(this._resizeTimer); this._resizeTimer = null; }
     if (this.boundOnKeyDown) { window.removeEventListener('keydown', this.boundOnKeyDown); this.boundOnKeyDown = null; }
-    if (this.boundOnPieceStyleChange) { window.removeEventListener('piecestylechange', this.boundOnPieceStyleChange); this.boundOnPieceStyleChange = null; }
     this.currentThemeId = 'shatter';
     // Character textures are renderer-scoped immutable resources. Reuse the
     // original pool across level restarts instead of extracting/allocating a

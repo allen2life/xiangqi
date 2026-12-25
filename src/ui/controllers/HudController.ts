@@ -10,7 +10,7 @@ import { ITEM_DEFS } from '../../config';
 import { createKeyedInFlightGuard } from '../../core/itemTransaction';
 import { showToast } from '../utils/domHelpers';
 import { resolveIconSrc } from '../../utils/iconAssetCache';
-import { itemName, itemIcon, PIECE_LABELS, pieceIconTag, pieceDirGlyph, getPieceIconMode, type PieceIconMode } from '../utils/pieceIcons';
+import { itemName, itemIcon, PIECE_LABELS, pieceIconTag, pieceDirGlyph } from '../utils/pieceIcons';
 import { readLocalInventory, projectInventoryWithSessionSouls } from '../utils/inventory';
 import { getBattleSpeed, setBattleSpeed, onBattleSpeedChange } from '../../utils/battleSpeed';
 import type { DomUIContext } from '../DomUIContext';
@@ -48,7 +48,6 @@ export class HudController {
   private _skipBtn: HTMLButtonElement | null = null;
   private _unsubSpeed: (() => void) | null = null;
   private _handHeaderDebug = false;
-  private _iconMode: PieceIconMode = getPieceIconMode();
 
   constructor(private ctx: DomUIContext) {}
 
@@ -151,12 +150,6 @@ export class HudController {
   updateHand(hand: PieceInfo[], selectedIndex: number, placed: PieceInfo[], _summonedThisTurn = false): void {
     const el = document.getElementById('ui-hand');
     if (!el) return;
-    const modeNow = getPieceIconMode();
-    if (modeNow !== this._iconMode) {
-      this._iconMode = modeNow;
-      this._handEls.forEach(node => node.remove());
-      this._handEls.clear();
-    }
     // 自由出牌门控（与引擎 confirm_turn 一致）：至少放置 1 枚棋子即可确定出牌
     const canConfirm = placed.length >= 1;
     const canSkip = placed.length === 0 && hand.length > 0 && !!this.ctx.host.onSkipTurn;
