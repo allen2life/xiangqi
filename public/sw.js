@@ -2,12 +2,12 @@ const CACHE_NAME = 'xiangqi-blast-v1';
 const PRECACHE = [];
 
 self.addEventListener('install', (event) => {
-  // Complete a version before it takes control. Active games keep their version.
-  if (PRECACHE.length) {
-    // Pages redirects index.html to ./. Navigations cannot reuse a redirected response.
-    const urls = PRECACHE.map(file => file === 'index.html' ? './' : file);
-    event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(urls)));
-  }
+  // Activate newly deployed versions promptly (critical for WeChat WebView).
+  const work = PRECACHE.length
+    ? caches.open(CACHE_NAME).then(cache =>
+        cache.addAll(PRECACHE.map(file => file === 'index.html' ? './' : file)))
+    : Promise.resolve();
+  event.waitUntil(work.then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -43,7 +43,7 @@ function isCacheFirstAsset(url) {
 async function networkFirst(request, isNavigate) {
   const cache = await caches.open(CACHE_NAME);
   try {
-    const res = await fetch(request);
+    const res = await fetch(request, { cache: 'no-cache' });
     if (res && res.ok) {
       void cache.put(request, res.clone());
     }

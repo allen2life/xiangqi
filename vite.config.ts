@@ -34,7 +34,7 @@ function pagesAssets(): Plugin {
       for (let i = 1; i <= 20; i++) files.push(`levels/level_${1000 + i}.json`);
       // Emit root-level *.txt verification files and og-card.jpg (kept outside SW precache)
       for (const file of readdirSync(root, { withFileTypes: true })) {
-        if (file.isFile() && (/\.txt$/.test(file.name) || file.name === 'og-card.jpg' || file.name === 'sitemap.xml')) {
+        if (file.isFile() && (/\.txt$/.test(file.name) || file.name === 'og-card.jpg' || file.name === 'sitemap.xml' || file.name === '_headers')) {
           this.emitFile({ type: 'asset', fileName: file.name, source: readFileSync(path.join(root, file.name)) });
         }
       }

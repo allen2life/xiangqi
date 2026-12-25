@@ -186,8 +186,19 @@ function mountGame(app: Application): void {
 
 function registerServiceWorker(): void {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    reloaded = true;
+    window.location.reload();
+  });
   const doRegister = () => {
-    void navigator.serviceWorker.register('./sw.js').catch(() => { /* ignore */ });
+    void navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') void reg.update().catch(() => { /* ignore */ });
+      });
+    }).catch(() => { /* ignore */ });
   };
   if (document.readyState === 'complete') {
     doRegister();
