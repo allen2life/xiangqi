@@ -254,9 +254,33 @@ export class SkillEffectPlayer {
         if (edge && shot) group.setChildIndex(edge,group.getChildIndex(shot));
         const trail = !small && !pierced && !cannon && (rich || hero || rank>=2 || base===P.CHARIOT || base===P.ADVISOR)
           ? make(key,undefined,hero ? primary : accent) : null;
-        const axis = meeting && !small && this.pool?.getMask(key) && target===general ? make(key,6,gold) : null;
-        const king = axis ? make(victimKey,undefined,white) : null;
-        if (axis) group.setChildIndex(axis,shade ? 1 : 0);
+        const isMeetingAxis = meeting && !small && target===general;
+        const king = isMeetingAxis ? make(victimKey,undefined,white) : null;
+        const beam = isMeetingAxis ? group.addChild(new Graphics()) : null;
+        if (beam) {
+          const w = Math.max(8, size * .26);
+          beam.rect(0, -w * .95, 1, w * 1.9).fill({ color: gold, alpha: .26 });
+          beam.rect(0, -w * .48, 1, w * .96).fill({ color: gold, alpha: .78 });
+          beam.rect(0, -w * .17, 1, w * .34).fill({ color: white, alpha: .96 });
+          beam.position.set(src.x, src.y);
+          beam.rotation = angle;
+          beam.alpha = 0;
+          group.setChildIndex(beam, shade ? 1 : 0);
+        }
+        const waves = isMeetingAxis ? [-1, 1].map(() => {
+          const g = group.addChild(new Graphics());
+          const w = Math.max(6, size * .22);
+          g.rect(0, -w * .9, 1, w * 1.8).fill({ color: gold, alpha: .30 });
+          g.rect(0, -w * .28, 1, w * .56).fill({ color: white, alpha: .85 });
+          g.rotation = angle;
+          g.alpha = 0;
+          return g;
+        }) : [];
+        const shockRing = isMeetingAxis ? ring(size * .58, gold, 3.5) : null;
+        if (shockRing) {
+          shockRing.position.set(dst.x, dst.y);
+          shockRing.alpha = 0;
+        }
         const screenStep = Math.max(Math.abs(target.col-step.origin.col),Math.abs(target.row-step.origin.row));
         let bridge: Container | undefined, fraction=.5;
         if (base===P.CANNON && !pierced) {
@@ -312,10 +336,34 @@ export class SkillEffectPlayer {
             marker.alpha = (bridge ? .25+.75*bridgePulse : .8)*(1-clamp(impact*3));
             marker.scale.set(1+.12*bridgePulse);
           }
-          if (axis && king) {
-            const a=out((time-.30)/.18);
-            pose(axis,src.x+dx*a*.5,src.y+dy*a*.5,1.1,a*(1-clamp(impact*3)),angle-Math.PI/2,a*length/(size*.6));
-            pose(king,dst.x,dst.y,1+.22*a,out((time-.15)/.15)*(1-clamp(impact*3)));
+          if (beam && king) {
+            const shoot = out((time - .20) / .24);
+            const swell = out((time - .44) / Math.max(.08, hit - .44));
+            const fadeOut = 1 - out(impact * 1.65);
+            const beamWidth = .34 + 1.38 * swell + .45 * Math.sin(Math.PI * clamp(impact * 2.2));
+            beam.scale.set(Math.max(1, length * shoot), beamWidth);
+            beam.alpha = shoot * fadeOut;
+            pose(king, dst.x, dst.y, 1 + .24 * swell, out((time - .16) / .16) * (1 - clamp(impact * 2.8)));
+            if (elapsed >= 0) {
+              const wProg = out(clamp(elapsed / (tail * .78)));
+              const wFade = (1 - wProg) * (1 - wProg * .35);
+              const nx = -uy, ny = ux;
+              const maxOffset = cell * 1.35;
+              waves.forEach((wg, wi) => {
+                const side = wi === 0 ? -1 : 1;
+                const off = side * maxOffset * wProg;
+                wg.position.set(src.x + nx * off, src.y + ny * off);
+                wg.scale.set(length, 1.15 - .55 * wProg);
+                wg.alpha = wFade * .92;
+              });
+              if (shockRing) {
+                shockRing.scale.set(.85 + 2.4 * wProg);
+                shockRing.alpha = wFade * .95;
+              }
+            } else {
+              waves.forEach((wg) => { wg.alpha = 0; });
+              if (shockRing) shockRing.alpha = 0;
+            }
           }
           if (!shot || !shadow || time<cast) {
             if (shot) shot.alpha=0;
@@ -490,10 +538,20 @@ export class SkillEffectPlayer {
         breaks.forEach(mark=>mark.alpha=1-out(after*3));
         paths.forEach(drawPath=>drawPath(time));
         if (home && stage && !lean && !stage.destroyed) {
-          const zoom = meeting ? .035*out(time/.68)*(1-out((time-1.14)/.36)) : 0;
-          const kick = Math.sin(Math.PI*2*clamp((time-hit)/.096))*(finishing||meeting?4:hero?3:1.7);
+          const zoom = meeting ? .042*out(time/.66)*(1-out((time-1.12)/.36)) : 0;
+          let kickX = 0, kickY = 0;
+          if (meeting && time >= hit) {
+            const sProg = clamp((time - hit) / .28);
+            const decay = (1 - sProg) * (1 - sProg);
+            kickX = Math.sin(sProg * Math.PI * 7.5) * 9.5 * decay;
+            kickY = Math.cos(sProg * Math.PI * 6.0) * 6.5 * decay;
+          } else if (time >= hit) {
+            const kick = Math.sin(Math.PI*2*clamp((time-hit)/.096))*(finishing?4:hero?3:1.7);
+            kickX = kick;
+            kickY = -kick * .6;
+          }
           if (meeting) stage.scale.set(home.sx*(1+zoom),home.sy*(1+zoom));
-          if (meeting || time>=hit) stage.position.set(home.x-src.x*zoom+kick,home.y-height*.5*zoom-kick*.6);
+          if (meeting || time>=hit) stage.position.set(home.x-src.x*zoom+kickX,home.y-height*.5*zoom+kickY);
         }
       };
       tl.call(()=>{group.visible=true; if (!this.skipped) opts.onCast?.(index);},[],start);
@@ -505,7 +563,7 @@ export class SkillEffectPlayer {
         opts.onHit?.(index);
       },[],start+hit);
       tl.call(()=>opts.onRemove?.(index,this.skipped),[],start+hit+tail*(meeting?.55:.28));
-      start+=hit+(small ? tail : meeting ? tail : enemyIntercept ? Math.min(.13,tail*.32) : Math.min(.16,tail*.34));
+      start+=hit+(small ? tail : meeting ? tail : enemyIntercept ? Math.min(.22,tail*.48) : Math.min(.38,Math.max(.30,tail*.72)));
     });
     if (!tl.duration()) { this.cleanup?.(); done(); return; }
     tl.play();
